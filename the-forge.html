@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- The Forge v2.31.1 | Command Center Suite | v2.31.1 = BUGFIX, same day as v2.31.0. v2.30.0 added the Margin Equity / Option Requirement fields to the STANDALONE "Cash Reconciliation" modal (#reconModal, reconRunStep1/reconSave) — but Faisal's actual workflow doesn't use that modal. He reconciles via the OLDER, SEPARATE "🪙 Reconciliation preview" card embedded directly in the CSV Import screen (#impReconCard, v1.9.7, impReconRun/impCommit) — a different code path v2.30.0 never touched. Result: the fields he was told about never showed up in the flow he actually uses ("I typically do a CSV export and then import ... copy the exact cash amount and run preview"). Fixed by adding the same two optional fields (#impReconMarginEquity/impReconOptionReq) into impReconCard, the same half-pair validation in impReconRun(), a Margin Cushion preview row in impReconRenderResults(), and persistence to cash.marginHistory[]/last* fields inside impCommit() — written whenever both fields are filled, independent of whether the cash-drift walk came back clean (Schwab's own reported number, not a drift computation, so not gated on drift cleanliness the way lastReconciledCash is). Toast now notes "margin cushion logged" when applicable. Fields reset on both first-render seed and full impReset(). The v2.30.0 standalone modal is left as-is (still valid, just not Faisal's primary path) — both entry points now write the same marginHistory[]/last* fields, so the Dashboard Margin Room card (v2.31.0) works no matter which one is used. node --check passes (3 blocks). APP_VERSION 2.31.0 → 2.31.1 + lock-screen literal. -->
 <!-- The Forge v2.31.0 | Command Center Suite | v2.31.0 = Margin Room card (Faisal: "I'd like to understand how much room I have" + "at some point I need to return the $3500"). Three honestly-scoped pieces, all below the Dashboard stats strip: (1) WITHDRAWAL SLIDER — cushion (from v2.30.0's logged Margin Equity − Option Requirement) minus a chosen withdrawal amount, live green/red (#mrSlider/mrOnSliderInput), range auto-scales to 1.5x the cushion or $20k floor. A fixed "safe to withdraw up to $X" line sits above it independent of slider position. (2) PENDING-RETURN TRACKER — deliberately NOT a binding ledger: a `pendingReturn` boolean toggle added to the Transactions edit modal (cashAdjustment rows only), reversible anytime, multi-select (any number of transfers flaggable at once). Required adding cash.adjustments[] as actual rows in the Transactions log for the first time (new 'cash' category/chip, trnFlattenSchwab loop, trnDeleteRow case, trnIconForType) — previously these existed ONLY for the reconciliation walk, invisible in the UI otherwise. mrSetSliderToPending() jumps the slider straight to the flagged total. (3) CUSHION HISTORY — sparkline + "lowest logged" + "largest single-reconcile drop" computed from v2.30.0's marginHistory[], explicitly framed as retrospective ("what's happened") not predictive: Faisal explicitly accepted this can't model Schwab's real per-position requirement formula (30% vs 40% example he gave) under a hypothetical market move, and asked for "best educated answer with the data we have... a guide, not a 100% decision-maker" — the disclaimer line says exactly that. BUG CAUGHT IN TESTING: trnSaveEditModal called renderTransTab() but never renderAll()/mrRender(), so flagging pendingReturn wouldn't reach the Dashboard until an unrelated action (import, Live Prices) happened to trigger a full re-render — fixed by calling mrRender() directly after save (cheaper than full renderAll()). New CSS: .mr-* card/slider/spark classes, custom range-thumb styling (first range slider in the app). node --check passes (3 blocks). APP_VERSION 2.30.0 → 2.31.0 + lock-screen literal. -->
 <!-- The Forge v2.30.0 | Command Center Suite | v2.30.0 = Margin Cushion (Faisal-requested, after Schwab warned it would liquidate assets if he didn't add cash). Rather than re-deriving Schwab's maintenance-margin formula — which varies by position type and isn't exposed via CSV/API, so an approximate guess could show false comfort — this reads Schwab's OWN reported numbers (Margin Equity, Option Requirement) straight off the Balance Details page. Fed in at the exact point Faisal already visits weekly: the Cash Reconciliation modal, right where he already copies Schwab's cash balance. Two new OPTIONAL fields on reconcile Step 1 (#reconMarginEquity, #reconOptionReq) — optional because reconciliation must never block on them, and because he won't always have the page open; filling one without the other is rejected (can't compute a cushion from half a pair) via reconRunStep1 validation. Cushion = Margin Equity − Option Requirement, raw (no assumed buffer %) per explicit request — he wanted to see the real number before deciding if he wants a target buffer layered on later. Previewed on Step 2 (#reconR_MarginRow, color-coded green/red by sign) before commit. On reconSave: appended to new schwab.cash.marginHistory[] (date/equity/requirement/cushion, for a future trend view) and mirrored to lastMarginEquity/lastOptionRequirement/lastMarginCushion/lastMarginDate for the quick dashboard read; noted in the Step-3 "will write" summary. Dashboard: new "Margin Cushion" tile in the stats strip (was 7 tiles, now 8 — grid + responsive breakpoints updated, plus a .red ds-v color variant that didn't exist before), reading the latest snapshot independent of position data, green/red by sign, muted "log at next reconcile" when nothing's logged yet. node --check passes (3 blocks). APP_VERSION 2.29.0 → 2.30.0 + lock-screen literal. -->
 <!-- The Forge v2.29.0 | Command Center Suite | v2.29.0 = Manual entry — "+ New entry" on the Transactions tab (Faisal-requested: a way to hand-add anything, not just CSV rows). A broker-aware modal (#meModal, trn-mod styling) with a type picker that writes ONE record straight into the live appData arrays using the SAME builders the CSV importer uses (impConsumeLotsFIFO + impApplyFIFOConsumption + impBuildSellRecord, impGenId, impRound2/4/Shares, impMdyToYmd), so manual rows get identical FIFO lot consumption, rounding, future-import dedup (date+symbol+amount), reconciliation treatment, and appear in the log / edit modal / delete path like any imported row. Every record is stamped source/action 'Manual'. TYPES — Schwab (8): Stock buy, Stock sell (FIFO + live oversell warning in the preview), Option Sell-to-Open, Option Close (BTC/Expired/Assigned — picks an open leg, books realizedPL = stoAmt+closeAmt, sets status closed), Stock dividend (qual/non-qual toggle → stockDividends), ETF dividend (→ dividends, non-qual), Interest (→ interest), Cash transfer/adjustment (signed → cash.adjustments source:'manual', YYYY-MM-DD so the recon step-7 walk counts it). Fidelity (5): Position buy, Position sell (FIFO vs positions[]), Dividend (qual/non-qual), Interest, Set cash balance (overwrites fidelity.cash.balance + date — Fidelity is snapshot-based, no reconciliation walk). Broker-record dates stored MM/DD/YYYY (meYmdToMdy converts the date input) to match imported rows and the Schwab recon parser; cash.adjustments stays YYYY-MM-DD. Live preview line (reuses the FIFO engine read-only for the sell G/L + oversell flag) + per-type effect note; inline validation (required fields, shares>0, non-zero amounts, contract 4-part parse, sell requires existing lots). DELIBERATELY does NOT route through impCommitSchwab — that writes importHistory and bumps lastCsvImportDate, and bumping the cutoff would make future CSV imports skip rows older than the manual entry's date. No reconciliation side effects; after a Schwab cash-affecting add the toast nudges "run Cash Reconciliation to refresh cash" (the dashboard cash tile reads lastReconciledCash, so it updates on the next reconcile; YTD div/realized tiles update immediately via renderAll). New CSS: .trn-newentry-btn + .me-* form classes; reuses .trn-mod / .finp / .trn-edit-div-toggle. Headless deep-test vs live JSON: all 13 type/broker paths commit the expected record shapes, FIFO sell reconciles G/L, oversell flagged, option close books realizedPL, re-import dedups manual rows. node --check passes (3 blocks). APP_VERSION 2.28.2 → 2.29.0 + lock-screen literal. -->
@@ -3166,7 +3167,7 @@
     <div class="lc-icon-brand"></div>
     <div class="lc-title">The Forge</div>
     <div class="lc-sub">Capital Forged. Premium Collected.</div>
-    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.31.0</div>
+    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.31.1</div>
     <div id="loginMode">
       <div class="pw-wrap">
         <input type="password" id="pwInp" class="pw-inp" placeholder="Password"
@@ -4347,6 +4348,15 @@
             <button class="imp-recon-runbtn" id="impReconRunBtn" onclick="impReconRun()" disabled>Run preview</button>
             <span class="lbl">Snapshot date</span>
             <input type="date" id="impReconDate" oninput="impReconOnInput()">
+            <span></span>
+            <!-- v2.31.1 · Margin Equity + Option Requirement — optional, from Schwab's Balance
+                 Details page. Powers the Dashboard Margin Room card. Both blank = skipped;
+                 filling one without the other is rejected in impReconRun(). -->
+            <span class="lbl">Margin Equity <span style="color:var(--text3);font-weight:400">(optional)</span></span>
+            <input type="number" id="impReconMarginEquity" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
+            <span></span>
+            <span class="lbl">Option Requirement <span style="color:var(--text3);font-weight:400">(optional)</span></span>
+            <input type="number" id="impReconOptionReq" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
             <span></span>
           </div>
           <div id="impReconErr" class="imp-recon-err"></div>
@@ -5628,7 +5638,7 @@
 /* ════════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════════ */
-const APP_VERSION = "2.31.0";
+const APP_VERSION = "2.31.1";
 const CLIENT_ID   = "305146523481-1gucm4vggu2pmucqjgae0vhb1deavnqb.apps.googleusercontent.com";
 const SCOPES      = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE  = "forge_data.json";
@@ -18742,7 +18752,7 @@ function impReconRender(cat, totalNew){
   }
   // First render: seed state, default snapshot date to today (LOCAL date, per v1.9.4 pattern)
   if(!_impReconState){
-    _impReconState = { liveCash:null, snapshotDate:null, preResult:null, postResult:null };
+    _impReconState = { liveCash:null, snapshotDate:null, preResult:null, postResult:null, marginEquity:null, optionReq:null };
     el('impReconCash').value = '';
     const today = new Date();
     const yyyy = today.getFullYear();
@@ -18752,6 +18762,10 @@ function impReconRender(cat, totalNew){
     el('impReconErr').textContent = '';
     el('impReconResults').classList.add('hidden');
     el('impReconExplain').classList.add('hidden');
+    // v2.31.1 · blank every time — typed fresh from Schwab's page, same as the modal's version.
+    const megEl = el('impReconMarginEquity'), oqEl = el('impReconOptionReq');
+    if(megEl) megEl.value = '';
+    if(oqEl) oqEl.value = '';
   }
   card.classList.remove('hidden');
   impReconUpdateRunBtn();
@@ -18787,6 +18801,24 @@ function impReconRun(){
   const cash = Number(cashStr);
   if(!isFinite(cash) || cash < 0){ errSlot.textContent = 'Live cash must be a non-negative number.'; return; }
   if(!dateStr){ errSlot.textContent = 'Snapshot date is required.'; return; }
+
+  // v2.31.1 · Margin Equity + Option Requirement — optional, but half a pair can't compute
+  // a cushion, so require both or neither (same rule as the standalone modal).
+  const megStr = (el('impReconMarginEquity').value || '').trim();
+  const oqStr = (el('impReconOptionReq').value || '').trim();
+  let marginEquity = null, optionReq = null;
+  if(megStr !== '' || oqStr !== ''){
+    if(megStr === '' || oqStr === ''){
+      errSlot.textContent = 'Enter both Margin Equity and Option Requirement, or leave both blank.';
+      return;
+    }
+    marginEquity = Number(megStr); optionReq = Number(oqStr);
+    if(!isFinite(marginEquity) || !isFinite(optionReq)){
+      errSlot.textContent = 'Margin Equity and Option Requirement must be numbers.';
+      return;
+    }
+  }
+
   // Pre-import: walk current committed state
   const preResult  = runReconciliation(cash, dateStr);
   if(!preResult.ok){ errSlot.textContent = preResult.error || 'Pre-import reconciliation failed'; return; }
@@ -18797,6 +18829,8 @@ function impReconRun(){
   _impReconState.snapshotDate = dateStr;
   _impReconState.preResult = preResult;
   _impReconState.postResult = postResult;
+  _impReconState.marginEquity = marginEquity;
+  _impReconState.optionReq = optionReq;
   impReconRenderResults();
   impReconUpdateConfirmBtn();
 }
@@ -18827,13 +18861,23 @@ function impReconRenderResults(){
   const preCls    = explainedByImport ? 'amber' : _impReconBandClass(pre.driftBand);
   const postCls   = _impReconBandClass(post.driftBand);
 
+  // v2.31.1 · Margin Cushion preview row — only when both fields were filled.
+  let marginRowHtml = '';
+  if(st.marginEquity != null && st.optionReq != null){
+    const cushion = impRound2(st.marginEquity - st.optionReq);
+    const cushCls = cushion >= 0 ? 'green' : 'red';
+    marginRowHtml = `
+    <div class="imp-recon-row"><span class="lbl" style="color:var(--text2)">Margin Cushion <span style="color:var(--text3)">(equity − requirement)</span></span>
+      <span class="amt ${cushCls}">${_impReconFmtSigned(cushion)}</span></div>`;
+  }
+
   const html = `
     <div class="imp-recon-row"><span class="lbl" style="color:var(--text2)">Pre-import drift</span>
       <span class="v"><span class="amt ${preCls}">${_impReconFmtSigned(pre.drift)}</span>${preBadge}</span></div>
     <div class="imp-recon-row"><span class="lbl" style="color:var(--text2)">Post-import drift</span>
       <span class="v"><span class="amt ${postCls}">${_impReconFmtSigned(post.drift)}</span>${postBadge}</span></div>
     <div class="imp-recon-row"><span class="lbl" style="color:var(--text2)">Will queue for review</span>
-      <span class="amt" style="color:${queueCount>0?'var(--gold)':'var(--text)'}">${queueCount} event${queueCount===1?'':'s'}</span></div>
+      <span class="amt" style="color:${queueCount>0?'var(--gold)':'var(--text)'}">${queueCount} event${queueCount===1?'':'s'}</span></div>${marginRowHtml}
   `;
   const host = el('impReconResults');
   host.innerHTML = html;
@@ -18979,6 +19023,24 @@ function impCommit() {
         if(typeof reconUpdateSettingsLastSummary === 'function') reconUpdateSettingsLastSummary();
       }
     }
+    // v2.31.1 · Margin Cushion snapshot — written whenever both fields were filled, regardless
+    // of cash-drift cleanliness: it's Schwab's own reported number, not derived from the drift
+    // walk, so there's no reason to withhold it just because cash didn't reconcile perfectly.
+    if(_impReconState && _impReconState.marginEquity != null && _impReconState.optionReq != null){
+      const cash2 = appData.schwab.cash || (appData.schwab.cash = {});
+      if(!Array.isArray(cash2.marginHistory)) cash2.marginHistory = [];
+      const cushion = impRound2(_impReconState.marginEquity - _impReconState.optionReq);
+      cash2.marginHistory.push({
+        date: _impReconState.snapshotDate,
+        marginEquity: impRound2(_impReconState.marginEquity),
+        optionRequirement: impRound2(_impReconState.optionReq),
+        cushion
+      });
+      cash2.lastMarginEquity = impRound2(_impReconState.marginEquity);
+      cash2.lastOptionRequirement = impRound2(_impReconState.optionReq);
+      cash2.lastMarginCushion = cushion;
+      cash2.lastMarginDate = _impReconState.snapshotDate;
+    }
   }
 
   // Persist to local + Drive
@@ -18989,13 +19051,15 @@ function impCommit() {
   renderAll();
 
   // v1.9.7 — toast variants reflect reconciliation outcome
+  const marginLogged = broker === 'schwab' && _impReconState && _impReconState.marginEquity != null;
+  const marginSuffix = marginLogged ? ' · margin cushion logged' : '';
   let msg;
   if(broker === 'schwab' && autoReconciled){
-    msg = `Imported ${committed.imported} row${committed.imported===1?'':'s'} ✓ Auto-reconciled to ${_impReconFmtUSD(_impReconState.liveCash)}`;
+    msg = `Imported ${committed.imported} row${committed.imported===1?'':'s'} ✓ Auto-reconciled to ${_impReconFmtUSD(_impReconState.liveCash)}${marginSuffix}`;
   } else if(broker === 'schwab' && _impReconState && _impReconState.postResult && postDrift !== null && Math.abs(postDrift) >= 0.005){
-    msg = `Imported ${committed.imported} row${committed.imported===1?'':'s'} · ⚠ ${_impReconFmtSigned(postDrift)} drift remains${queueAdded>0?` — ${queueAdded} event${queueAdded===1?'':'s'} queued for review`:''}`;
+    msg = `Imported ${committed.imported} row${committed.imported===1?'':'s'} · ⚠ ${_impReconFmtSigned(postDrift)} drift remains${queueAdded>0?` — ${queueAdded} event${queueAdded===1?'':'s'} queued for review`:''}${marginSuffix}`;
   } else {
-    msg = `Imported ${committed.imported} row${committed.imported===1?'':'s'} from ${broker.toUpperCase()}${committed.oversellCount?` · ${committed.oversellCount} oversell logged`:''}${queueAdded>0?` · ${queueAdded} event${queueAdded===1?'':'s'} queued`:''}`;
+    msg = `Imported ${committed.imported} row${committed.imported===1?'':'s'} from ${broker.toUpperCase()}${committed.oversellCount?` · ${committed.oversellCount} oversell logged`:''}${queueAdded>0?` · ${queueAdded} event${queueAdded===1?'':'s'} queued`:''}${marginSuffix}`;
   }
   toast(msg, autoReconciled ? 'success' : (postDrift !== null && Math.abs(postDrift) >= 0.005 ? 'warning' : 'success'));
 
@@ -19255,6 +19319,9 @@ function impResetUIBelowDZ() {
     el('impReconErr').textContent = '';
     el('impReconResults').classList.add('hidden');
     el('impReconExplain').classList.add('hidden');
+    const megEl = el('impReconMarginEquity'), oqEl = el('impReconOptionReq');
+    if(megEl) megEl.value = '';
+    if(oqEl) oqEl.value = '';
     const btn = el('impConfirmBtn');
     if(btn) btn.classList.remove('tint-green','tint-amber','tint-red');
   }
