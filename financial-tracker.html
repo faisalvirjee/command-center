@@ -5554,6 +5554,8 @@ function buildProjContribRows() {
   container.innerHTML = '';
   // Only active, non-shell accounts
   const accounts = activeAccounts().filter(a => a.subtype !== 'shell');
+  const isExit = data.careerScenario?.activeTrack === 'exit';
+  const coxTied = new Set(['fv-401k', 'fv-nqp']);
   accounts.forEach(a => {
     const defaults = PROJ_DEFAULTS[a.id] || { annual: 0, lump: 0, freq: 1 };
     // Initialize state from defaults if not already set
@@ -5568,12 +5570,19 @@ function buildProjContribRows() {
     // both qualified, getElementById would only ever find/update the first
     // one. Now scoped per-account.
     const isRoth = ROTH_ESCALATE_ACCOUNTS.includes(a.id);
+    // v4.0 — Exit scenario: flag Cox-tied accounts whose contributions will stop
+    const exitNote = (isExit && coxTied.has(a.id) && a.id !== 'fv-401k')
+      ? `<div style="font-size:10px;color:var(--red);margin-top:3px;">⚠ Exit Cox — contributions stop after 02/27</div>`
+      : (isExit && a.id === 'fv-401k')
+      ? `<div style="font-size:10px;color:var(--gold);margin-top:3px;">⚠ Passive growth only after exit — new 401K is a separate account</div>`
+      : '';
     container.innerHTML += `
       <div class="proj-account-row">
         <div>
           <div class="proj-acct-name">${a.name}</div>
           <div class="proj-acct-value">Current: ${fmt(currentVal)}</div>
           ${isRoth ? `<div style="font-size:10px;color:var(--accent2);margin-top:3px;" id="rothEscalatePreview_${a.id}">↑ escalation on</div>` : ''}
+          ${exitNote}
         </div>
         <div class="proj-input-group">
           <span class="proj-input-label">Annual ($)</span>
@@ -5595,6 +5604,39 @@ function buildProjContribRows() {
         </div>
       </div>`;
   });
+
+  // v4.0 — Add Future 401K row when exit mode + new employer configured
+  if(isExit) {
+    const ne = data.careerScenario?.newEmployer || {};
+    const neAnnual = ne.annual401k || 23500;
+    const neMatch  = ne.matchPct || 0;
+    const neStart  = ne.startDate || '';
+    const neTotal  = neAnnual * (1 + neMatch / 100);
+    const startLabel = neStart ? `Starts ${new Date(neStart+'T12:00:00').toLocaleDateString('en-US',{month:'short',year:'numeric'})}` : 'Set start date in Scenario Engine above';
+    container.innerHTML += `
+      <div class="proj-account-row" style="border-top:2px solid rgba(79,142,247,0.3);background:rgba(79,142,247,0.03);">
+        <div>
+          <div class="proj-acct-name" style="color:var(--accent2);">🆕 Future 401K (New Employer)</div>
+          <div class="proj-acct-value">Starting: $0</div>
+          <div style="font-size:10px;color:var(--accent2);margin-top:3px;">${startLabel}</div>
+          <div style="font-size:10px;color:var(--text3);margin-top:1px;">Total: $${Math.round(neTotal).toLocaleString()}/yr (${fmt(neAnnual)} + ${neMatch}% match)</div>
+        </div>
+        <div class="proj-input-group">
+          <span class="proj-input-label">Annual ($)</span>
+          <div class="proj-input" style="background:var(--card);border-color:var(--accent);color:var(--accent2);cursor:default;" title="Set in Career Scenario Engine above">$${neAnnual.toLocaleString()}</div>
+        </div>
+        <div class="proj-input-group">
+          <span class="proj-input-label">Match</span>
+          <div class="proj-input" style="background:var(--card);border-color:var(--accent);color:var(--accent2);cursor:default;" title="Set in Career Scenario Engine above">${neMatch}%</div>
+        </div>
+        <div class="proj-input-group">
+          <span class="proj-input-label">Gap Months</span>
+          <div class="proj-input" style="background:var(--card);border-color:var(--gold);color:var(--gold);cursor:default;">
+            ${neStart ? Math.max(0, Math.round((new Date(neStart+'T12:00:00') - new Date('2027-02-26')) / (30*86400000))) + ' mo' : '—'}
+          </div>
+        </div>
+      </div>`;
+  }
 }
 
 function updateProjState(accountId, field, value) {
@@ -5625,28 +5667,60 @@ function renderProjections() {
   const showNqpProj   = document.getElementById('nqpProjToggle')?.checked !== false; // default true
   const rothEscalate  = document.getElementById('rothEscalateToggle')?.checked !== false; // default true
 
-  const accounts = activeAccounts().filter(a => a.subtype !== 'shell');
+  // v4.0 — When NQP is cashed out in exit mode, exclude from per-account projections
+  // (the NQP chart line is already handled separately above)
+  const _nqpExclude = data.careerScenario?.activeTrack === 'exit' && data.careerScenario?.restorationCashedOut;
+  const accounts = activeAccounts().filter(a => a.subtype !== 'shell' && !(_nqpExclude && a.id === 'fv-nqp'));
 
   // Build year labels
   const currentYear = new Date().getFullYear();
   const yearLabels = [];
   for(let i = 0; i <= horizon; i++) yearLabels.push(currentYear + i);
 
+  // v4.0 — Career scenario: determine contribution cutoff for exit mode
+  const isExitScenario = data.careerScenario?.activeTrack === 'exit';
+  const exitYear = isExitScenario ? 2027 : null;
+  const exitYearIdx = exitYear ? Math.max(0, exitYear - currentYear) : null;
+  // Accounts whose contributions stop at Cox exit (employer-tied)
+  const coxTiedAccounts = new Set(['fv-401k', 'fv-nqp']);
+  // New employer contribution config
+  const newEmp = data.careerScenario?.newEmployer || {};
+  const newEmpStartYear = newEmp.startDate ? parseInt(newEmp.startDate.split('-')[0]) : null;
+  const newEmpStartIdx = newEmpStartYear ? Math.max(0, newEmpStartYear - currentYear) : null;
+  const newEmpAnnual = (newEmp.annual401k || 0) * (1 + (newEmp.matchPct || 0) / 100);
+  const hasNewEmployer = isExitScenario && newEmpStartIdx !== null && newEmpAnnual > 0;
+
   // Project each account under each scenario
   const projData = {}; // projData[accountId][scenario] = values[]
   accounts.forEach(a => {
     const start = getLatestSnapshot(a.id) || 0;
     const s = projContribState[a.id] || (PROJ_DEFAULTS[a.id] || { annual:0, lump:0, freq:1 });
+    let baseAnnual = s.annual;
 
-    // v3.8 — Backlog: escalate for any account in ROTH_ESCALATE_ACCOUNTS,
-    // not just FV-NewROTH.
-    let annualC = s.annual;
-    let annualM = s.annual;
-    let annualO = s.annual;
-    if(ROTH_ESCALATE_ACCOUNTS.includes(a.id) && rothEscalate && s.annual > 0) {
-      annualC = buildEscalatedContribs(s.annual, horizon, 3, 500);
-      annualM = buildEscalatedContribs(s.annual, horizon, 3, 500);
-      annualO = buildEscalatedContribs(s.annual, horizon, 3, 500);
+    // v4.0 — Exit scenario: Cox-tied accounts stop contributions after exit
+    // Vanguard 401K: stays at Vanguard, passive growth only (no new money)
+    // NQP: handled separately by nqpLine / cashedOut logic
+    if(isExitScenario && coxTiedAccounts.has(a.id) && exitYearIdx !== null) {
+      const yearlyContribs = [];
+      for(let y = 1; y <= horizon; y++) {
+        yearlyContribs.push(y <= exitYearIdx ? baseAnnual : 0);
+      }
+      projData[a.id] = {
+        conservative: projectAccount(start, yearlyContribs, 0, 1, rateC, horizon),
+        moderate:     projectAccount(start, yearlyContribs, 0, 1, rateM, horizon),
+        optimistic:   projectAccount(start, yearlyContribs, 0, 1, rateO, horizon),
+      };
+      return;
+    }
+
+    // v3.8+ — Roth escalation for ROTH_ESCALATE_ACCOUNTS
+    let annualC = baseAnnual;
+    let annualM = baseAnnual;
+    let annualO = baseAnnual;
+    if(ROTH_ESCALATE_ACCOUNTS.includes(a.id) && rothEscalate && baseAnnual > 0) {
+      annualC = buildEscalatedContribs(baseAnnual, horizon, 3, 500);
+      annualM = buildEscalatedContribs(baseAnnual, horizon, 3, 500);
+      annualO = buildEscalatedContribs(baseAnnual, horizon, 3, 500);
     }
 
     projData[a.id] = {
@@ -5655,6 +5729,34 @@ function renderProjections() {
       optimistic:   projectAccount(start, annualO, s.lump, s.freq, rateO, horizon),
     };
   });
+
+  // ═══════════════════════════════════════════════════════════════
+  // v4.0 — FUTURE 401K: virtual projection account for new employer
+  // Starts from $0 at new employer start date, contributions at the
+  // configured rate + match. Shows as its own row in the per-account
+  // table so you can see the gap period and new money separately
+  // from the Vanguard 401K (which stays passive).
+  // ═══════════════════════════════════════════════════════════════
+  const _future401k = { id:'_future-401k', name:'Future 401K (New Employer)', owner:'Faisal', source:'virtual' };
+  if(hasNewEmployer) {
+    const yearlyContribs = [];
+    for(let y = 1; y <= horizon; y++) {
+      yearlyContribs.push(y >= newEmpStartIdx ? newEmpAnnual : 0);
+    }
+    projData['_future-401k'] = {
+      conservative: projectAccount(0, yearlyContribs, 0, 1, rateC, horizon),
+      moderate:     projectAccount(0, yearlyContribs, 0, 1, rateM, horizon),
+      optimistic:   projectAccount(0, yearlyContribs, 0, 1, rateO, horizon),
+    };
+    // Inject virtual account into the accounts list for table rendering
+    if(!accounts.find(a => a.id === '_future-401k')) {
+      accounts.push(_future401k);
+    }
+  } else {
+    // Remove virtual account if it was there from a previous render
+    const vIdx = accounts.findIndex(a => a.id === '_future-401k');
+    if(vIdx >= 0) accounts.splice(vIdx, 1);
+  }
 
   // Sum across all accounts for total portfolio lines
   const totalC = yearLabels.map((_,i) => accounts.reduce((s,a) => s + (projData[a.id].conservative[i]||0), 0));
@@ -6186,6 +6288,11 @@ function setCareerScenario(track) {
   saveAndSync();
   renderCareerScenarioUI();
   renderDashboard();
+  // Rebuild contribution schedule rows (they show exit-mode warnings)
+  const rows = document.getElementById('projContribRows');
+  if(rows) rows.innerHTML = '';
+  buildProjContribRows();
+  renderProjections();
   renderFeasibility();
   buildRetireCountdown('dashRetireCountdown');
   buildRetireCountdown('projRetireCountdown');
@@ -6913,22 +7020,51 @@ function portfolioAtYear(yearsFromNow, rateM) {
   // v4.0 — Also exclude if career scenario says NQP is cashed out
   const nqpCashedOut = data.careerScenario?.activeTrack === 'exit' && data.careerScenario?.restorationCashedOut;
   const accounts = activeAccounts().filter(a => a.subtype !== 'shell' && a.id !== 'fv-nqp');
+
+  // v4.0 — Exit scenario: include Future 401K and handle Cox-tied contribution cutoff
+  const _isExit = data.careerScenario?.activeTrack === 'exit';
+  const _exitYearIdx = _isExit ? Math.max(0, 2027 - new Date().getFullYear()) : null;
+  const _coxTied = new Set(['fv-401k', 'fv-nqp']);
+  const _newEmp = data.careerScenario?.newEmployer || {};
+  const _newEmpStartYear = _newEmp.startDate ? parseInt(_newEmp.startDate.split('-')[0]) : null;
+  const _newEmpStartIdx = _newEmpStartYear ? Math.max(0, _newEmpStartYear - new Date().getFullYear()) : null;
+  const _newEmpAnnual = (_newEmp.annual401k || 0) * (1 + (_newEmp.matchPct || 0) / 100);
   const rothEscalate = document.getElementById('rothEscalateToggle')?.checked !== false;
   let total = 0;
   accounts.forEach(a => {
     const start = getLatestSnapshot(a.id) || 0;
     const s = projContribState[a.id] || (PROJ_DEFAULTS[a.id] || { annual:0, lump:0, freq:1 });
     let annual = s.annual;
-    // v3.8 — Backlog: same generalization as the projection engine above —
-    // any account in ROTH_ESCALATE_ACCOUNTS gets the escalation, not just
-    // FV-NewROTH, so Heena's HV-ROTH backdoor cycle is reflected in the
-    // retirement-feasibility numbers too.
+
+    // v4.0 — Exit scenario: Cox-tied accounts stop contributions after exit
+    if(_isExit && _coxTied.has(a.id) && _exitYearIdx !== null) {
+      const yearlyContribs = [];
+      for(let y = 1; y <= yearsFromNow; y++) {
+        yearlyContribs.push(y <= _exitYearIdx ? annual : 0);
+      }
+      const proj = projectAccount(start, yearlyContribs, 0, 1, rateM, yearsFromNow);
+      total += proj[yearsFromNow] || 0;
+      return;
+    }
+
+    // v3.8+ — Roth escalation
     if(ROTH_ESCALATE_ACCOUNTS.includes(a.id) && rothEscalate && s.annual > 0) {
       annual = buildEscalatedContribs(s.annual, yearsFromNow, 3, 500);
     }
     const proj = projectAccount(start, annual, s.lump, s.freq, rateM, yearsFromNow);
     total += proj[yearsFromNow] || 0;
   });
+
+  // v4.0 — Add Future 401K projection if exit mode with new employer
+  if(_isExit && _newEmpStartIdx !== null && _newEmpAnnual > 0) {
+    const yearlyContribs = [];
+    for(let y = 1; y <= yearsFromNow; y++) {
+      yearlyContribs.push(y >= _newEmpStartIdx ? _newEmpAnnual : 0);
+    }
+    const futureProj = projectAccount(0, yearlyContribs, 0, 1, rateM, yearsFromNow);
+    total += futureProj[yearsFromNow] || 0;
+  }
+
   return total;
 }
 
