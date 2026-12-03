@@ -7206,11 +7206,27 @@ function refreshRetireCountdowns(field, value) {
     if(v >= 55 && v <= 75) retireAgeHeena = v;
   }
 
-  // Persist to feasibility store
+  // v4.5 — Read the OLD retirement ages BEFORE persisting the new ones,
+  // so we can detect which stopAge values were tracking the old default
+  const oldFaisal = data.feasibility?.retireFaisalAge || 63;
+  const oldHeena  = data.feasibility?.retireHeenaAge  || 63;
+
+  // Persist NEW retirement ages to feasibility store
   if(data.feasibility) {
     data.feasibility.retireFaisalAge = retireAgeFaisal;
     data.feasibility.retireHeenaAge  = retireAgeHeena;
   }
+
+  // Reset any stopAge values that were tracking the OLD default to 0
+  // (meaning "follow owner's retire age"). Manual overrides are preserved.
+  data.accounts.forEach(a => {
+    const s = projContribState[a.id];
+    if(!s) return;
+    const oldDefault = a.owner === 'Heena' ? oldHeena : oldFaisal;
+    if(!s.stopAge || s.stopAge === oldDefault) {
+      s.stopAge = 0;
+    }
+  });
 
   // Rebuild both countdown containers
   buildRetireCountdown('dashRetireCountdown');
