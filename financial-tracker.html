@@ -7228,7 +7228,6 @@ function portfolioAtYear(yearsFromNow, rateM) {
   let total = 0;
   const _ownerBirthYear = { 'Faisal': FAISAL_BIRTH.year, 'Heena': HEENA_BIRTH.year };
   const _currentYear = new Date().getFullYear();
-  const rothEscalate = document.getElementById('rothEscalateToggle')?.checked !== false;
 
   accounts.forEach(a => {
     const start = getLatestSnapshot(a.id) || 0;
