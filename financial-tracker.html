@@ -424,7 +424,7 @@
   .proj-contribs-card { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; margin-bottom:24px; }
   .proj-contribs-header { padding:16px 20px; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; }
   .proj-contribs-header h3 { font-size:14px; font-weight:600; color:var(--text2); text-transform:uppercase; letter-spacing:0.8px; }
-  .proj-account-row { display:grid; grid-template-columns:200px 1fr 1fr 1fr; gap:0; align-items:center; padding:14px 20px; border-bottom:1px solid rgba(42,54,80,0.4); transition:background 0.15s; }
+  .proj-account-row { display:grid; grid-template-columns:200px 1fr 1fr 100px 90px; gap:0; align-items:center; padding:14px 20px; border-bottom:1px solid rgba(42,54,80,0.4); transition:background 0.15s; }
   .proj-account-row:last-child { border-bottom:none; }
   .proj-account-row:hover { background:rgba(79,142,247,0.03); }
   .proj-acct-name { font-size:13px; font-weight:600; color:var(--text); }
@@ -853,8 +853,65 @@
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);cursor:pointer;">
             <input type="checkbox" id="showClosedToggle" onchange="renderAccounts()"> Show Closed Accounts
           </label>
+          <button onclick="toggleAddAccountForm()" style="padding:7px 16px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;">+ Add Account</button>
         </div>
       </div>
+
+      <!-- v4.0 — Add Account Form (hidden by default) -->
+      <div id="addAccountForm" style="display:none;margin-bottom:20px;">
+        <div class="form-card" style="border-top:3px solid var(--accent);">
+          <h3 style="margin-bottom:14px;">Add New Account</h3>
+          <div class="form-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;">
+            <div class="field">
+              <label>Account Name *</label>
+              <input type="text" id="newAcctName" placeholder="e.g. Fidelity 401K" class="proj-input">
+            </div>
+            <div class="field">
+              <label>Owner *</label>
+              <select id="newAcctOwner" class="proj-input">
+                <option value="Faisal">Faisal</option>
+                <option value="Heena">Heena</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Account Type</label>
+              <select id="newAcctType" class="proj-input">
+                <option value="brokerage">Brokerage</option>
+                <option value="traditional">Traditional IRA</option>
+                <option value="roth">Roth IRA</option>
+                <option value="401k" selected>401K</option>
+                <option value="roth-401k">Roth 401K</option>
+                <option value="pension">Pension</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Source</label>
+              <select id="newAcctSource" class="proj-input">
+                <option value="external" selected>External</option>
+                <option value="lpl">LPL</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Institution</label>
+              <input type="text" id="newAcctInstitution" placeholder="e.g. Fidelity" class="proj-input">
+            </div>
+            <div class="field">
+              <label>Last 4 Digits</label>
+              <input type="text" id="newAcctNum" placeholder="e.g. 1234" maxlength="4" class="proj-input">
+            </div>
+            <div class="field">
+              <label>Starting Balance ($)</label>
+              <input type="number" id="newAcctBalance" placeholder="0" min="0" step="100" class="proj-input">
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;margin-top:16px;">
+            <button onclick="submitAddAccount()" style="padding:8px 20px;background:var(--green);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">Create Account</button>
+            <button onclick="toggleAddAccountForm()" style="padding:8px 20px;background:transparent;color:var(--text2);border:1px solid var(--border);border-radius:8px;font-size:13px;cursor:pointer;font-family:inherit;">Cancel</button>
+          </div>
+        </div>
+      </div>
+
       <div class="account-grid" id="accountGrid"></div>
     </div>
 
@@ -1342,7 +1399,8 @@
           <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;color:var(--text2);">Account</div>
           <div class="proj-input-group"><span class="proj-input-label">Annual Contribution ($)</span></div>
           <div class="proj-input-group"><span class="proj-input-label">Lump Sum Amount ($)</span></div>
-          <div class="proj-input-group"><span class="proj-input-label">Every (years)</span></div>
+          <div class="proj-input-group"><span class="proj-input-label">Every (yrs)</span></div>
+          <div class="proj-input-group"><span class="proj-input-label">Stop Age</span></div>
         </div>
         <div id="projContribRows"></div>
       </div>
@@ -5573,6 +5631,12 @@ function buildProjContribRows() {
       : (isExit && a.id === 'fv-401k')
       ? `<div style="font-size:10px;color:var(--gold);margin-top:3px;">⚠ Passive growth only after exit — new 401K is a separate account</div>`
       : '';
+    // v4.0 — Stop Age: defaults to owner's retirement age, overridable per account
+    const ownerRetireAge = a.owner === 'Heena'
+      ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
+      : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+    if(!s.stopAge) s.stopAge = ownerRetireAge;
+    const stopAgeLabel = s.stopAge === ownerRetireAge ? `${a.owner}'s retire` : 'custom';
     container.innerHTML += `
       <div class="proj-account-row">
         <div>
@@ -5594,10 +5658,17 @@ function buildProjContribRows() {
             oninput="updateProjState('${a.id}','lump',this.value)">
         </div>
         <div class="proj-input-group">
-          <span class="proj-input-label">Every (yrs)</span>
+          <span class="proj-input-label">Every</span>
           <input type="number" class="proj-input" id="proj_freq_${a.id}"
             value="${s.freq}" min="1" max="30" step="1"
             oninput="updateProjState('${a.id}','freq',this.value)">
+        </div>
+        <div class="proj-input-group">
+          <span class="proj-input-label" style="font-size:9px;color:var(--text3);">${stopAgeLabel}</span>
+          <input type="number" class="proj-input" id="proj_stopAge_${a.id}"
+            value="${s.stopAge}" min="50" max="80" step="1"
+            style="text-align:center;"
+            oninput="updateProjState('${a.id}','stopAge',this.value)">
         </div>
       </div>`;
   });
@@ -5639,7 +5710,9 @@ function buildProjContribRows() {
 function updateProjState(accountId, field, value) {
   if(!projContribState[accountId]) projContribState[accountId] = { annual:0, lump:0, freq:1 };
   const v = parseFloat(value) || 0;
-  projContribState[accountId][field] = field === 'freq' ? Math.max(1, v) : Math.max(0, v);
+  if(field === 'freq') projContribState[accountId][field] = Math.max(1, v);
+  else if(field === 'stopAge') projContribState[accountId][field] = Math.max(50, Math.min(80, v));
+  else projContribState[accountId][field] = Math.max(0, v);
   renderProjections();
 }
 
@@ -5687,6 +5760,9 @@ function renderProjections() {
   const newEmpAnnual = (newEmp.annual401k || 0) * (1 + (newEmp.matchPct || 0) / 100);
   const hasNewEmployer = isExitScenario && newEmpStartIdx !== null && newEmpAnnual > 0;
 
+  // v4.0 — Owner birth years for stop-age calculation
+  const ownerBirthYear = { 'Faisal': FAISAL_BIRTH.year, 'Heena': HEENA_BIRTH.year };
+
   // Project each account under each scenario
   const projData = {}; // projData[accountId][scenario] = values[]
   accounts.forEach(a => {
@@ -5694,13 +5770,21 @@ function renderProjections() {
     const s = projContribState[a.id] || (PROJ_DEFAULTS[a.id] || { annual:0, lump:0, freq:1 });
     let baseAnnual = s.annual;
 
-    // v4.0 — Exit scenario: Cox-tied accounts stop contributions after exit
-    // Vanguard 401K: stays at Vanguard, passive growth only (no new money)
-    // NQP: handled separately by nqpLine / cashedOut logic
+    // v4.0 — Stop Age: determine the year contributions stop for this account
+    const birthY = ownerBirthYear[a.owner] || FAISAL_BIRTH.year;
+    const ownerRetireAge = a.owner === 'Heena'
+      ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
+      : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+    const stopAge = s.stopAge || ownerRetireAge;
+    const stopYear = birthY + stopAge;
+    const stopYearIdx = Math.max(0, stopYear - currentYear); // years from now until contributions stop
+
+    // v4.0 — Exit scenario: Cox-tied accounts stop at exit date (overrides stop age if earlier)
     if(isExitScenario && coxTiedAccounts.has(a.id) && exitYearIdx !== null) {
+      const effectiveStop = Math.min(exitYearIdx, stopYearIdx);
       const yearlyContribs = [];
       for(let y = 1; y <= horizon; y++) {
-        yearlyContribs.push(y <= exitYearIdx ? baseAnnual : 0);
+        yearlyContribs.push(y <= effectiveStop ? baseAnnual : 0);
       }
       projData[a.id] = {
         conservative: projectAccount(start, yearlyContribs, 0, 1, rateC, horizon),
@@ -5710,20 +5794,35 @@ function renderProjections() {
       return;
     }
 
-    // v3.8+ — Roth escalation for ROTH_ESCALATE_ACCOUNTS
-    let annualC = baseAnnual;
-    let annualM = baseAnnual;
-    let annualO = baseAnnual;
+    // v4.0 — Build yearly contribution arrays with Stop Age cutoff
+    // Roth escalation + Stop Age combined
+    let baseContribs;
     if(ROTH_ESCALATE_ACCOUNTS.includes(a.id) && rothEscalate && baseAnnual > 0) {
-      annualC = buildEscalatedContribs(baseAnnual, horizon, 3, 500);
-      annualM = buildEscalatedContribs(baseAnnual, horizon, 3, 500);
-      annualO = buildEscalatedContribs(baseAnnual, horizon, 3, 500);
+      baseContribs = buildEscalatedContribs(baseAnnual, horizon, 3, 500);
+    } else {
+      // Flat annual amount for all years
+      baseContribs = Array(horizon).fill(baseAnnual);
     }
 
+    // Apply Stop Age cutoff: zero contributions after owner's stop year
+    const yearlyContribs = baseContribs.map((amt, idx) => {
+      const projYear = currentYear + idx + 1; // year idx+1 = next year, idx+2, etc
+      return projYear <= stopYear ? amt : 0;
+    });
+
+    // Apply lump sums with Stop Age cutoff
+    const lumpContribs = yearlyContribs.map((amt, idx) => {
+      const yr = idx + 1;
+      const projYear = currentYear + yr;
+      if(projYear > stopYear) return amt; // already zeroed, no lump sum
+      if(s.lump > 0 && s.freq > 0 && yr % s.freq === 0) return amt + s.lump;
+      return amt;
+    });
+
     projData[a.id] = {
-      conservative: projectAccount(start, annualC, s.lump, s.freq, rateC, horizon),
-      moderate:     projectAccount(start, annualM, s.lump, s.freq, rateM, horizon),
-      optimistic:   projectAccount(start, annualO, s.lump, s.freq, rateO, horizon),
+      conservative: projectAccount(start, lumpContribs, 0, 1, rateC, horizon),
+      moderate:     projectAccount(start, lumpContribs, 0, 1, rateM, horizon),
+      optimistic:   projectAccount(start, lumpContribs, 0, 1, rateO, horizon),
     };
   });
 
@@ -6441,6 +6540,84 @@ function saveCareerScenario() {
   renderFeasibility();
 }
 
+// ═══════════════════════════════════════════════════════════════
+// v4.0 — ADD ACCOUNT
+// ═══════════════════════════════════════════════════════════════
+function toggleAddAccountForm() {
+  const form = document.getElementById('addAccountForm');
+  if(form) form.style.display = form.style.display === 'none' ? 'block' : 'none';
+}
+
+function submitAddAccount() {
+  const name = document.getElementById('newAcctName')?.value?.trim();
+  const owner = document.getElementById('newAcctOwner')?.value || 'Faisal';
+  const type = document.getElementById('newAcctType')?.value || '401k';
+  const source = document.getElementById('newAcctSource')?.value || 'external';
+  const institution = document.getElementById('newAcctInstitution')?.value?.trim() || '';
+  const num = document.getElementById('newAcctNum')?.value?.trim() || '';
+  const balance = parseFloat(document.getElementById('newAcctBalance')?.value) || 0;
+
+  if(!name) {
+    showToast('Account name is required', 3000, 'error');
+    return;
+  }
+
+  // Generate a slug ID from the name
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  // Check for duplicate IDs
+  if(data.accounts.find(a => a.id === slug)) {
+    showToast('An account with a similar name already exists', 3000, 'error');
+    return;
+  }
+
+  const newAccount = {
+    id: slug,
+    name: name,
+    owner: owner,
+    type: type,
+    subtype: type,
+    source: source,
+    institution: institution || (source === 'lpl' ? 'LPL' : name),
+    num: num,
+    status: 'active',
+    closedNote: '',
+    conversionTaxes: [],
+  };
+
+  data.accounts.push(newAccount);
+
+  // If starting balance > 0, create an initial snapshot
+  if(balance > 0) {
+    const today = new Date().toISOString().split('T')[0];
+    data.transactions.push({
+      id: `snap-${slug}-${today.replace(/-/g,'')}`,
+      date: today,
+      type: 'snapshot',
+      account: slug,
+      toAccount: '',
+      amount: balance,
+      notes: `Initial balance — account created`
+    });
+  }
+
+  saveAndSync();
+  showToast(`✓ Account "${name}" created`, 3000, 'success');
+
+  // Clear form and hide
+  document.getElementById('newAcctName').value = '';
+  document.getElementById('newAcctInstitution').value = '';
+  document.getElementById('newAcctNum').value = '';
+  document.getElementById('newAcctBalance').value = '';
+  toggleAddAccountForm();
+
+  // Re-render everything
+  renderAccounts();
+  renderDashboard();
+  buildProjContribRows();
+  renderProjections();
+  populateAccountSelects();
+}
+
 // ===== ROTH CONVERSION SCENARIO =====
 
 // IRS Uniform Lifetime Table — life expectancy factors by age
@@ -7049,27 +7226,46 @@ function portfolioAtYear(yearsFromNow, rateM) {
   const _newEmpAnnual = (_newEmp.annual401k || 0) * (1 + (_newEmp.matchPct || 0) / 100);
   const rothEscalate = document.getElementById('rothEscalateToggle')?.checked !== false;
   let total = 0;
+  const _ownerBirthYear = { 'Faisal': FAISAL_BIRTH.year, 'Heena': HEENA_BIRTH.year };
+  const _currentYear = new Date().getFullYear();
+  const rothEscalate = document.getElementById('rothEscalateToggle')?.checked !== false;
+
   accounts.forEach(a => {
     const start = getLatestSnapshot(a.id) || 0;
     const s = projContribState[a.id] || (PROJ_DEFAULTS[a.id] || { annual:0, lump:0, freq:1 });
     let annual = s.annual;
 
-    // v4.0 — Exit scenario: Cox-tied accounts stop contributions after exit
-    if(_isExit && _coxTied.has(a.id) && _exitYearIdx !== null) {
-      const yearlyContribs = [];
-      for(let y = 1; y <= yearsFromNow; y++) {
-        yearlyContribs.push(y <= _exitYearIdx ? annual : 0);
-      }
-      const proj = projectAccount(start, yearlyContribs, 0, 1, rateM, yearsFromNow);
-      total += proj[yearsFromNow] || 0;
-      return;
+    // v4.0 — Stop Age for this account
+    const birthY = _ownerBirthYear[a.owner] || FAISAL_BIRTH.year;
+    const ownerRetireAge = a.owner === 'Heena'
+      ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
+      : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+    const stopAge = s.stopAge || ownerRetireAge;
+    const stopYear = birthY + stopAge;
+    const stopYearIdx = Math.max(0, stopYear - _currentYear);
+
+    // v4.0 — Exit scenario: Cox-tied accounts stop at exit date
+    const effectiveStop = (_isExit && _coxTied.has(a.id) && _exitYearIdx !== null)
+      ? Math.min(_exitYearIdx, stopYearIdx)
+      : stopYearIdx;
+
+    // Build yearly contributions with escalation + stop age
+    let baseContribs;
+    if(ROTH_ESCALATE_ACCOUNTS.includes(a.id) && rothEscalate && annual > 0) {
+      baseContribs = buildEscalatedContribs(annual, yearsFromNow, 3, 500);
+    } else {
+      baseContribs = Array(yearsFromNow).fill(annual);
     }
 
-    // v3.8+ — Roth escalation
-    if(ROTH_ESCALATE_ACCOUNTS.includes(a.id) && rothEscalate && s.annual > 0) {
-      annual = buildEscalatedContribs(s.annual, yearsFromNow, 3, 500);
-    }
-    const proj = projectAccount(start, annual, s.lump, s.freq, rateM, yearsFromNow);
+    const yearlyContribs = baseContribs.map((amt, idx) => {
+      const yr = idx + 1;
+      const projYear = _currentYear + yr;
+      if(projYear > stopYear || yr > effectiveStop) return 0;
+      if(s.lump > 0 && s.freq > 0 && yr % s.freq === 0) return amt + s.lump;
+      return amt;
+    });
+
+    const proj = projectAccount(start, yearlyContribs, 0, 1, rateM, yearsFromNow);
     total += proj[yearsFromNow] || 0;
   });
 
