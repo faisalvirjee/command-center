@@ -5631,15 +5631,17 @@ function buildProjContribRows() {
       : (isExit && a.id === 'fv-401k')
       ? `<div style="font-size:10px;color:var(--gold);margin-top:3px;">⚠ Passive growth only after exit — new 401K is a separate account</div>`
       : '';
-    // v4.5 — Stop Age: follows owner's retirement age by default.
-    // s.stopAge = 0 means "follow owner's retire age" (the default).
-    // Any nonzero value is a manual override.
+    // v4.5 — Stop Age: ALWAYS follows owner's retirement age unless
+    // stopAgeManual flag is set (user explicitly typed a custom value).
+    // This is the bulletproof approach — ignores any stale stored values.
     const ownerRetireAge = a.owner === 'Heena'
       ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
       : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
-    const effectiveStopAge = s.stopAge || ownerRetireAge;
-    const isManualOverride = s.stopAge && s.stopAge !== ownerRetireAge;
+    const isManualOverride = s.stopAgeManual === true && s.stopAge > 0;
+    const effectiveStopAge = isManualOverride ? s.stopAge : ownerRetireAge;
     const stopAgeLabel = isManualOverride ? 'custom' : `${a.owner}'s retire`;
+    // Clean up stale values: if not manual, always reset to 0
+    if(!isManualOverride) s.stopAge = 0;
     container.innerHTML += `
       <div class="proj-account-row">
         <div>
@@ -5794,12 +5796,13 @@ function renderProjections() {
     const s = projContribState[a.id] || (PROJ_DEFAULTS[a.id] || { annual:0, lump:0, freq:1 });
     let baseAnnual = s.annual;
 
-    // v4.0 — Stop Age: determine the year contributions stop for this account
+    // v4.5 — Stop Age: always compute from current retirement age unless manual override
     const birthY = ownerBirthYear[a.owner] || FAISAL_BIRTH.year;
     const ownerRetireAge = a.owner === 'Heena'
       ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
       : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
-    const stopAge = s.stopAge || ownerRetireAge;
+    const isManual = s.stopAgeManual === true && s.stopAge > 0;
+    const stopAge = isManual ? s.stopAge : ownerRetireAge;
     const stopYear = birthY + stopAge;
     const stopYearIdx = Math.max(0, stopYear - currentYear); // years from now until contributions stop
 
@@ -7272,12 +7275,13 @@ function portfolioAtYear(yearsFromNow, rateM) {
     const s = projContribState[a.id] || (PROJ_DEFAULTS[a.id] || { annual:0, lump:0, freq:1 });
     let annual = s.annual;
 
-    // v4.0 — Stop Age for this account
+    // v4.5 — Stop Age: always compute from current retirement age unless manual override
     const birthY = _ownerBirthYear[a.owner] || FAISAL_BIRTH.year;
     const ownerRetireAge = a.owner === 'Heena'
       ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
       : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
-    const stopAge = s.stopAge || ownerRetireAge;
+    const isManual = s.stopAgeManual === true && s.stopAge > 0;
+    const stopAge = isManual ? s.stopAge : ownerRetireAge;
     const stopYear = birthY + stopAge;
     const stopYearIdx = Math.max(0, stopYear - _currentYear);
 
