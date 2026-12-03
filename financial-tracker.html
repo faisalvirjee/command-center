@@ -1191,10 +1191,7 @@
               </div>
               <div class="proj-input-group">
                 <span class="proj-input-label">Medical Coverage Bridge</span>
-                <div style="margin-top:6px;padding:8px 10px;background:rgba(45,212,160,0.08);border:1px solid rgba(45,212,160,0.2);border-radius:7px;">
-                  <div style="font-size:11px;color:var(--green);font-weight:600;">✓ Covered</div>
-                  <div style="font-size:10px;color:var(--text2);margin-top:2px;">20yr vests Aug 2027 · Bridges to Medicare at 65</div>
-                </div>
+                <div id="feasMedicalBridgeCard" style="margin-top:6px;padding:8px 10px;border-radius:7px;"></div>
               </div>
             </div>
           </div>
@@ -6285,6 +6282,22 @@ const FROZEN_PENSION = {
 function setCareerScenario(track) {
   if(!data.careerScenario) data.careerScenario = {};
   data.careerScenario.activeTrack = track;
+
+  // v4.0 — Exit before age 55 = NQP lump sum payout is MANDATORY, not optional.
+  // Auto-check the cashed-out toggle when switching to exit mode.
+  // When switching back to stay, uncheck it (NQP stays deferred).
+  if(track === 'exit') {
+    data.careerScenario.restorationCashedOut = true;
+    // Zero out the feasibility NQP inputs — cashed out means no NQP income stream
+    const nqpInput = document.getElementById('feasNqpAnnual');
+    if(nqpInput) nqpInput.value = 0;
+  } else if(track === 'stay') {
+    data.careerScenario.restorationCashedOut = false;
+    // Restore the NQP feasibility input to estimated annual payout
+    const nqpInput = document.getElementById('feasNqpAnnual');
+    if(nqpInput && parseFloat(nqpInput.value) === 0) nqpInput.value = 60000; // restore default
+  }
+
   saveAndSync();
   renderCareerScenarioUI();
   renderDashboard();
@@ -6421,6 +6434,11 @@ function saveCareerScenario() {
   ne.hasPension = document.getElementById('newEmployerPension')?.checked || false;
   data.careerScenario.newEmployer = ne;
   saveAndSync();
+  // v4.0 — Rebuild downstream: contribution rows show new employer info,
+  // projections include the Future 401K, feasibility reflects the gap period
+  buildProjContribRows();
+  renderProjections();
+  renderFeasibility();
 }
 
 // ===== ROTH CONVERSION SCENARIO =====
@@ -7115,6 +7133,25 @@ function renderFeasibility() {
   const rateM      = parseFloat(document.getElementById('rateModerate')?.value)     || 8;
   const rateC      = parseFloat(document.getElementById('rateConservative')?.value) || 5;
   const rateO      = parseFloat(document.getElementById('rateOptimistic')?.value)   || 12;
+
+  // v4.0 — Dynamic Medical Coverage Bridge card
+  const feasMedCard = document.getElementById('feasMedicalBridgeCard');
+  if(feasMedCard) {
+    const isExitMed = data.careerScenario?.activeTrack === 'exit';
+    if(isExitMed) {
+      feasMedCard.style.background = 'rgba(248,113,113,0.08)';
+      feasMedCard.style.border = '1px solid rgba(248,113,113,0.25)';
+      feasMedCard.innerHTML = `
+        <div style="font-size:11px;color:var(--red);font-weight:600;">⚠ NOT Eligible</div>
+        <div style="font-size:10px;color:var(--text2);margin-top:2px;">19.5 yrs service · Need 20 (Aug 2027) · Switching to spouse benefits</div>`;
+    } else {
+      feasMedCard.style.background = 'rgba(45,212,160,0.08)';
+      feasMedCard.style.border = '1px solid rgba(45,212,160,0.2)';
+      feasMedCard.innerHTML = `
+        <div style="font-size:11px;color:var(--green);font-weight:600;">✓ Covered</div>
+        <div style="font-size:10px;color:var(--text2);margin-top:2px;">20yr vests Aug 2027 · Bridges to Medicare at 65</div>`;
+    }
+  }
 
   // Restoration Plan (NQP) — fixed rate account, payout at retirement
   const nqpAnnual  = parseFloat(document.getElementById('feasNqpAnnual')?.value)   || 0;
