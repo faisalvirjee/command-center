@@ -5719,7 +5719,8 @@ function updateProjState(accountId, field, value) {
 }
 
 // v4.5 — Smart Stop Age: if the user types the owner's retirement age,
-// reset to 0 (meaning "follow owner"). Otherwise store as manual override.
+// reset to 0 (meaning "follow owner"). Otherwise store as manual override
+// with stopAgeManual flag so it survives retirement age changes.
 function updateStopAge(accountId, value) {
   if(!projContribState[accountId]) projContribState[accountId] = { annual:0, lump:0, freq:1 };
   const v = parseInt(value) || 0;
@@ -5727,8 +5728,15 @@ function updateStopAge(accountId, value) {
   const ownerRetireAge = acct?.owner === 'Heena'
     ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
     : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
-  // If they typed the owner's retire age, treat it as "follow default"
-  projContribState[accountId].stopAge = (v === ownerRetireAge) ? 0 : Math.max(50, Math.min(80, v));
+  if(v === ownerRetireAge || v === 0) {
+    // Typed the default — reset to follow mode
+    projContribState[accountId].stopAge = 0;
+    projContribState[accountId].stopAgeManual = false;
+  } else {
+    // Manual override — survives retirement age changes
+    projContribState[accountId].stopAge = Math.max(50, Math.min(80, v));
+    projContribState[accountId].stopAgeManual = true;
+  }
   renderProjections();
 }
 
@@ -7206,26 +7214,19 @@ function refreshRetireCountdowns(field, value) {
     if(v >= 55 && v <= 75) retireAgeHeena = v;
   }
 
-  // v4.5 — Read the OLD retirement ages BEFORE persisting the new ones,
-  // so we can detect which stopAge values were tracking the old default
-  const oldFaisal = data.feasibility?.retireFaisalAge || 63;
-  const oldHeena  = data.feasibility?.retireHeenaAge  || 63;
-
   // Persist NEW retirement ages to feasibility store
   if(data.feasibility) {
     data.feasibility.retireFaisalAge = retireAgeFaisal;
     data.feasibility.retireHeenaAge  = retireAgeHeena;
   }
 
-  // Reset any stopAge values that were tracking the OLD default to 0
-  // (meaning "follow owner's retire age"). Manual overrides are preserved.
+  // v4.5 — Reset stopAge for all accounts that weren't manually overridden.
+  // Manual overrides have stopAgeManual=true (set by updateStopAge).
+  // Everything else resets to 0 (follow owner's retirement age).
   data.accounts.forEach(a => {
     const s = projContribState[a.id];
     if(!s) return;
-    const oldDefault = a.owner === 'Heena' ? oldHeena : oldFaisal;
-    if(!s.stopAge || s.stopAge === oldDefault) {
-      s.stopAge = 0;
-    }
+    if(!s.stopAgeManual) s.stopAge = 0;
   });
 
   // Rebuild both countdown containers
