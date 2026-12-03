@@ -5634,9 +5634,7 @@ function buildProjContribRows() {
     // v4.5 — Stop Age: ALWAYS follows owner's retirement age unless
     // stopAgeManual flag is set (user explicitly typed a custom value).
     // This is the bulletproof approach — ignores any stale stored values.
-    const ownerRetireAge = a.owner === 'Heena'
-      ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
-      : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+    const ownerRetireAge = a.owner === 'Heena' ? retireAgeHeena : retireAgeFaisal;
     const isManualOverride = s.stopAgeManual === true && s.stopAge > 0;
     const effectiveStopAge = isManualOverride ? s.stopAge : ownerRetireAge;
     const stopAgeLabel = isManualOverride ? 'custom' : `${a.owner}'s retire`;
@@ -5727,9 +5725,7 @@ function updateStopAge(accountId, value) {
   if(!projContribState[accountId]) projContribState[accountId] = { annual:0, lump:0, freq:1 };
   const v = parseInt(value) || 0;
   const acct = data.accounts.find(a => a.id === accountId);
-  const ownerRetireAge = acct?.owner === 'Heena'
-    ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
-    : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+  const ownerRetireAge = acct?.owner === 'Heena' ? retireAgeHeena : retireAgeFaisal;
   if(v === ownerRetireAge || v === 0) {
     // Typed the default — reset to follow mode
     projContribState[accountId].stopAge = 0;
@@ -5798,9 +5794,7 @@ function renderProjections() {
 
     // v4.5 — Stop Age: always compute from current retirement age unless manual override
     const birthY = ownerBirthYear[a.owner] || FAISAL_BIRTH.year;
-    const ownerRetireAge = a.owner === 'Heena'
-      ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
-      : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+    const ownerRetireAge = a.owner === 'Heena' ? retireAgeHeena : retireAgeFaisal;
     const isManual = s.stopAgeManual === true && s.stopAge > 0;
     const stopAge = isManual ? s.stopAge : ownerRetireAge;
     const stopYear = birthY + stopAge;
@@ -7277,9 +7271,7 @@ function portfolioAtYear(yearsFromNow, rateM) {
 
     // v4.5 — Stop Age: always compute from current retirement age unless manual override
     const birthY = _ownerBirthYear[a.owner] || FAISAL_BIRTH.year;
-    const ownerRetireAge = a.owner === 'Heena'
-      ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
-      : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+    const ownerRetireAge = a.owner === 'Heena' ? retireAgeHeena : retireAgeFaisal;
     const isManual = s.stopAgeManual === true && s.stopAge > 0;
     const stopAge = isManual ? s.stopAge : ownerRetireAge;
     const stopYear = birthY + stopAge;
