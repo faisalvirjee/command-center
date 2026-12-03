@@ -5631,12 +5631,15 @@ function buildProjContribRows() {
       : (isExit && a.id === 'fv-401k')
       ? `<div style="font-size:10px;color:var(--gold);margin-top:3px;">⚠ Passive growth only after exit — new 401K is a separate account</div>`
       : '';
-    // v4.0 — Stop Age: defaults to owner's retirement age, overridable per account
+    // v4.5 — Stop Age: follows owner's retirement age by default.
+    // s.stopAge = 0 means "follow owner's retire age" (the default).
+    // Any nonzero value is a manual override.
     const ownerRetireAge = a.owner === 'Heena'
       ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
       : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
-    if(!s.stopAge) s.stopAge = ownerRetireAge;
-    const stopAgeLabel = s.stopAge === ownerRetireAge ? `${a.owner}'s retire` : 'custom';
+    const effectiveStopAge = s.stopAge || ownerRetireAge;
+    const isManualOverride = s.stopAge && s.stopAge !== ownerRetireAge;
+    const stopAgeLabel = isManualOverride ? 'custom' : `${a.owner}'s retire`;
     container.innerHTML += `
       <div class="proj-account-row">
         <div>
@@ -5664,11 +5667,11 @@ function buildProjContribRows() {
             oninput="updateProjState('${a.id}','freq',this.value)">
         </div>
         <div class="proj-input-group">
-          <span class="proj-input-label" style="font-size:9px;color:var(--text3);">${stopAgeLabel}</span>
+          <span class="proj-input-label" style="font-size:9px;color:${isManualOverride?'var(--gold)':'var(--text3)'};">${stopAgeLabel}</span>
           <input type="number" class="proj-input" id="proj_stopAge_${a.id}"
-            value="${s.stopAge}" min="50" max="80" step="1"
-            style="text-align:center;"
-            oninput="updateProjState('${a.id}','stopAge',this.value)">
+            value="${effectiveStopAge}" min="50" max="80" step="1"
+            style="text-align:center;${isManualOverride?'border-color:var(--gold);':''}"
+            oninput="updateStopAge('${a.id}',this.value)">
         </div>
       </div>`;
   });
@@ -5711,8 +5714,21 @@ function updateProjState(accountId, field, value) {
   if(!projContribState[accountId]) projContribState[accountId] = { annual:0, lump:0, freq:1 };
   const v = parseFloat(value) || 0;
   if(field === 'freq') projContribState[accountId][field] = Math.max(1, v);
-  else if(field === 'stopAge') projContribState[accountId][field] = Math.max(50, Math.min(80, v));
   else projContribState[accountId][field] = Math.max(0, v);
+  renderProjections();
+}
+
+// v4.5 — Smart Stop Age: if the user types the owner's retirement age,
+// reset to 0 (meaning "follow owner"). Otherwise store as manual override.
+function updateStopAge(accountId, value) {
+  if(!projContribState[accountId]) projContribState[accountId] = { annual:0, lump:0, freq:1 };
+  const v = parseInt(value) || 0;
+  const acct = data.accounts.find(a => a.id === accountId);
+  const ownerRetireAge = acct?.owner === 'Heena'
+    ? (parseInt(document.getElementById('retireAgeHeena')?.value) || 63)
+    : (parseInt(document.getElementById('retireAgeFaisal')?.value) || 63);
+  // If they typed the owner's retire age, treat it as "follow default"
+  projContribState[accountId].stopAge = (v === ownerRetireAge) ? 0 : Math.max(50, Math.min(80, v));
   renderProjections();
 }
 
@@ -7202,6 +7218,11 @@ function refreshRetireCountdowns(field, value) {
 
   // Re-run feasibility since retirement age affects it
   renderFeasibility();
+
+  // v4.5 — Rebuild contribution rows (Stop Age defaults follow retirement age)
+  // and re-render projections so the chart reflects the new stop year
+  buildProjContribRows();
+  renderProjections();
 }
 
 // ===== FEASIBILITY MATH =====
