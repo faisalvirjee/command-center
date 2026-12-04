@@ -1,4 +1,4 @@
-<!-- ApexTrack — Family School Tracker | v0.7.8 | 2026-11-24 -->
+<!-- ApexTrack — Family School Tracker | v0.8.0 | 2026-12-04 -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -503,6 +503,14 @@ pre#logBox{background:var(--bg2);border:1px solid var(--border);border-radius:8p
   #grade-print-area .gx-course-block{break-before:page;page-break-before:always;page-break-inside:avoid}
   #grade-print-area .gx-course-block:first-of-type{break-before:auto;page-break-before:auto}
   #grade-print-area svg{display:block!important;margin:12px auto!important}
+  /* detailed chart pages — 2-3 charts per page */
+  #grade-print-area .gx-chart-section{break-before:page;page-break-before:always}
+  #grade-print-area .gx-chart-section-hd{font-size:16px;font-weight:600;border-bottom:2px solid #111;padding-bottom:6px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:baseline}
+  #grade-print-area .gx-chart-block{page-break-inside:avoid;margin-bottom:28px;padding-bottom:16px;border-bottom:1px solid #ddd}
+  #grade-print-area .gx-chart-block:last-child{border-bottom:none}
+  #grade-print-area .gx-chart-title{font-size:15px;font-weight:700;margin-bottom:2px}
+  #grade-print-area .gx-chart-meta{font-size:11px;color:#555;margin-bottom:8px}
+  #grade-print-area .gx-chart-block svg{width:100%!important;max-width:100%!important;height:auto!important;display:block!important;margin:4px 0!important}
 }
 .gx-preview{background:#fff;color:#111;border-radius:6px;padding:24px;font-family:var(--font);max-height:50vh;overflow:auto}
 .gx-preview table{width:100%;border-collapse:collapse;font-size:12px}
@@ -523,6 +531,9 @@ pre#logBox{background:var(--bg2);border:1px solid var(--border);border-radius:8p
 .gr-esnu.N{background:rgba(251,191,36,.15);color:#fbbf24}
 .gr-esnu.U{background:rgba(248,113,113,.15);color:#f87171}
 .gr-official{font-size:11px;color:var(--text3);padding:6px 14px 2px}
+.gr-card-add{display:flex;justify-content:flex-end;margin-bottom:8px}
+.gr-card-add-btn{background:none;border:1px solid var(--border2);border-radius:8px;color:var(--act);font-size:12px;font-weight:600;padding:4px 10px;cursor:pointer;display:flex;align-items:center;gap:4px;transition:background .15s,border-color .15s}
+.gr-card-add-btn:hover{background:var(--act);color:var(--act-txt);border-color:var(--act)}
 .crs-list{padding:0 0 8px}
 .crs-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
 .crs-item:last-child{border-bottom:none}
@@ -870,7 +881,8 @@ pre#logBox{background:var(--bg2);border:1px solid var(--border);border-radius:8p
     <div class="fld"><label>Kid</label><select id="gx-kid"></select></div>
     <div class="fld"><label>Term</label><select id="gx-term"></select></div>
   </div>
-  <div class="fld" style="display:flex;align-items:center;gap:8px;flex-direction:row;margin-bottom:10px"><input id="gx-charts" type="checkbox" style="width:auto" checked><label for="gx-charts" style="margin:0;font-size:13px">Include progress charts</label></div>
+  <div class="fld" style="display:flex;align-items:center;gap:8px;flex-direction:row;margin-bottom:6px"><input id="gx-charts" type="checkbox" style="width:auto" checked><label for="gx-charts" style="margin:0;font-size:13px">Include progress charts</label></div>
+  <div class="fld" style="display:flex;align-items:center;gap:8px;flex-direction:row;margin-bottom:10px"><input id="gx-detail-charts" type="checkbox" style="width:auto"><label for="gx-detail-charts" style="margin:0;font-size:13px">Detailed graph chart page</label></div>
   <div id="gx-preview" class="gx-preview"></div>
   <div class="sheet-actions">
     <button class="btn" id="gx-cancel" type="button">Cancel</button>
@@ -938,7 +950,7 @@ pre#logBox{background:var(--bg2);border:1px solid var(--border);border-radius:8p
 /* ════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════ */
-const APP_VERSION='v0.7.8';
+const APP_VERSION='v0.8.0';
 const APP_NAME='ApexTrack';
 const SCHEMA_VERSION=1;
 const ENV_VERSION=1;
@@ -3371,6 +3383,13 @@ function renderGrades(root){
     }
     // body (assignments grouped by component)
     const body=el('div','gr-body');
+    // in-card add-grade shortcut
+    if(course.courseId){
+      const addRow=el('div','gr-card-add');
+      const abtn=el('button','gr-card-add-btn');abtn.innerHTML='<i class="ti ti-plus" aria-hidden="true"></i> Add grade';
+      abtn.addEventListener('click',e=>{e.stopPropagation();openGradeForCourse(course.courseId)});
+      addRow.appendChild(abtn);body.appendChild(addRow);
+    }
     if(course.scale==='ESNU'){
       for(const a of course.assignments.sort((x,y)=>(x.date||'').localeCompare(y.date||''))){
         const row=el('div','gr-asgn');
@@ -3754,6 +3773,12 @@ function onCourseSelect(){
   $('gr-f-comp-vis').value=crs.defaultComponent||'AKS Progress*';
   syncScoreField();
 }
+/** Open add-grade modal pre-populated for a specific course (from in-card button). */
+function openGradeForCourse(courseId){
+  openGradeEdit(null);
+  const sel=$('gr-f-course-sel');
+  if(sel&&courseId){sel.value=courseId;onCourseSelect()}
+}
 function openGradeEdit(existing){
   GRADE_EDIT_ID=existing?existing.id:null;
   const s=$('sheet-grade');if(!s)return;
@@ -4014,6 +4039,7 @@ function openGradeExport(){
   kidSel.onchange=()=>{GX_KID=kidSel.value;populateGxTerms();renderGxPreview()};
   $('gx-term').onchange=()=>{GX_TERM=$('gx-term').value;renderGxPreview()};
   const gc=$('gx-charts');if(gc)gc.onchange=()=>renderGxPreview();
+  const gdc=$('gx-detail-charts');if(gdc)gdc.onchange=()=>renderGxPreview();
   renderGxPreview();
   openSheet('sheet-grade-export');
 }
@@ -4034,7 +4060,10 @@ function termLabel(t){
 function renderGxPreview(){
   const report=buildGradeReport(GX_KID,GX_TERM);
   const charts=$('gx-charts')&&$('gx-charts').checked;
-  $('gx-preview').innerHTML=gradeReportHTML(report,charts);
+  const detailCharts=$('gx-detail-charts')&&$('gx-detail-charts').checked;
+  let html=gradeReportHTML(report,charts);
+  if(detailCharts)html+=detailChartPagesHTML(GX_KID,GX_TERM);
+  $('gx-preview').innerHTML=html;
 }
 /** Shared HTML builder — used for both the in-sheet preview and the printed page.
     When showCharts=true, an inline SVG sparkline is appended after each course's detail table. */
@@ -4141,16 +4170,95 @@ function reportSparklineSVG(points,label){
   return svg;
 }
 function esc(s){return (s||'').toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+/** Build print-ready HTML for the detailed chart pages (larger per-course charts, 2-3 per page). */
+function detailChartPagesHTML(kidId,term){
+  const courses=gradeCourses(kidId).filter(c=>c.scale!=='ESNU'&&(!term||c.term===term||!c.term));
+  if(!courses.length)return '';
+  const kidName=kidId||'';
+  const termStr=termLabel(term);
+  let h='<div class="gx-chart-section">';
+  h+='<div class="gx-chart-section-hd"><div>'+esc(kidName)+' — Detailed Charts</div><div style="font-size:11px;color:#666">'+esc(termStr)+'</div></div>';
+  for(const course of courses){
+    const pts=courseSparkline(course);
+    if(pts.length<2)continue;
+    const calc=computeCourseAvg(course);
+    h+='<div class="gx-chart-block">';
+    const avg=calc.avg!=null?Math.round(calc.avg):'';
+    h+='<div class="gx-chart-title">'+esc(course.course||course.courseCode||'Unknown')+(avg?' — '+avg:'')+'</div>';
+    const meta=[];
+    if(course.teacher)meta.push(course.teacher);
+    if(course.period)meta.push('Period '+course.period);
+    if(course.officialAvg!=null)meta.push('Portal: '+course.officialAvg);
+    const kw=courseWeights(course);
+    meta.push(Math.round((kw['AKS Progress*']||0.55)*100)+'/'+Math.round((kw['AKS Mastery*']||0.45)*100)+' weight');
+    h+='<div class="gx-chart-meta">'+meta.join(' · ')+'</div>';
+    h+=printChartSVG(pts,course);
+    h+='</div>';
+  }
+  h+='</div>';
+  return h;
+}
+/** Render a large, print-optimized SVG chart for one course. */
+function printChartSVG(points,course){
+  const W=560,H=200,PL=40,PR=40,PT=20,PB=32;
+  const iw=W-PL-PR,ih=H-PT-PB;
+  const allAvgs=points.map(p=>p.avg);
+  const minY=Math.min(...allAvgs),maxY=Math.max(...allAvgs);
+  const padY=Math.max((maxY-minY)*0.15,3);
+  const lo=Math.max(0,minY-padY),hi=Math.min(100,maxY+padY);
+  const n=points.length;
+  const px=i=>PL+(i/(n-1))*iw;
+  const py=v=>PT+ih-((v-lo)/(hi-lo))*ih;
+  const last=points[n-1];
+  const lineColor=last.avg>=90?'#10b981':last.avg>=80?'#f59e0b':'#ef4444';
+  let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'">';
+  const y90=py(90),y80=py(80);
+  if(hi>=90){const topY=Math.max(PT,py(Math.min(hi,100)));svg+='<rect x="'+PL+'" y="'+topY+'" width="'+iw+'" height="'+Math.max(0,y90-topY)+'" fill="#10b981" opacity="0.08" rx="2"/>';}
+  if(lo<90&&hi>=80)svg+='<rect x="'+PL+'" y="'+y90+'" width="'+iw+'" height="'+Math.max(0,y80-y90)+'" fill="#f59e0b" opacity="0.06" rx="2"/>';
+  if(lo<80){const botY=py(Math.max(lo,50));svg+='<rect x="'+PL+'" y="'+y80+'" width="'+iw+'" height="'+Math.max(0,botY-y80)+'" fill="#ef4444" opacity="0.06" rx="2"/>';}
+  if(90>=lo&&90<=hi)svg+='<line x1="'+PL+'" y1="'+y90.toFixed(1)+'" x2="'+(W-PR)+'" y2="'+y90.toFixed(1)+'" stroke="#10b981" stroke-width="0.7" stroke-dasharray="4,3" opacity="0.6"/>';
+  if(80>=lo&&80<=hi)svg+='<line x1="'+PL+'" y1="'+y80.toFixed(1)+'" x2="'+(W-PR)+'" y2="'+y80.toFixed(1)+'" stroke="#f59e0b" stroke-width="0.7" stroke-dasharray="4,3" opacity="0.6"/>';
+  const gridVals=[70,80,90,100].filter(v=>v>=lo&&v<=hi);
+  for(const v of gridVals)svg+='<text x="'+(PL-5)+'" y="'+(py(v)+3)+'" text-anchor="end" fill="#666" font-size="10" font-family="Arial">'+v+'</text>';
+  const gradId='pcg-'+Math.random().toString(36).slice(2,8);
+  svg+='<defs><linearGradient id="'+gradId+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="'+lineColor+'" stop-opacity="0.15"/><stop offset="100%" stop-color="'+lineColor+'" stop-opacity="0.02"/></linearGradient></defs>';
+  const areaPath=points.map((p,i)=>(i===0?'M':'L')+px(i).toFixed(1)+','+py(p.avg).toFixed(1)).join(' ')+'L'+px(n-1).toFixed(1)+','+(PT+ih)+'L'+px(0).toFixed(1)+','+(PT+ih)+'Z';
+  svg+='<path d="'+areaPath+'" fill="url(#'+gradId+')"/>';
+  svg+='<polyline points="'+points.map((p,i)=>px(i).toFixed(1)+','+py(p.avg).toFixed(1)).join(' ')+'" fill="none" stroke="'+lineColor+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+  const keyIdxs=new Set([0,n-1]);
+  let minIdx=0,maxIdx=0;
+  for(let i=1;i<n;i++){if(points[i].avg<points[minIdx].avg)minIdx=i;if(points[i].avg>points[maxIdx].avg)maxIdx=i;}
+  keyIdxs.add(minIdx);keyIdxs.add(maxIdx);
+  for(let i=0;i<n;i++){
+    const r=keyIdxs.has(i)?3.5:2;
+    svg+='<circle cx="'+px(i).toFixed(1)+'" cy="'+py(points[i].avg).toFixed(1)+'" r="'+r+'" fill="'+lineColor+'"/>';
+    if(keyIdxs.has(i)){
+      const anchor=i===0?'end':i===n-1?'start':'middle';
+      const dx=i===0?-6:i===n-1?6:0;
+      svg+='<text x="'+(px(i)+dx).toFixed(1)+'" y="'+(py(points[i].avg)-7).toFixed(1)+'" text-anchor="'+anchor+'" fill="#222" font-size="11" font-weight="600" font-family="Arial">'+Math.round(points[i].avg)+'</text>';
+    }
+  }
+  const fmtD=d=>{const p=d.split('-');return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(p[1])-1]+' '+parseInt(p[2])};
+  const labelCount=Math.min(n,5);
+  const step=labelCount<=1?0:Math.floor((n-1)/(labelCount-1));
+  const labelIdxs=[];for(let i=0;i<n;i+=step||1){labelIdxs.push(i);if(labelIdxs.length>=labelCount)break;}
+  if(!labelIdxs.includes(n-1))labelIdxs[labelIdxs.length-1]=n-1;
+  for(const i of labelIdxs)svg+='<text x="'+px(i).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle" fill="#666" font-size="10" font-family="Arial">'+fmtD(points[i].date)+'</text>';
+  svg+='</svg>';
+  return svg;
+}
 function doGradePrint(){
   const report=buildGradeReport(GX_KID,GX_TERM);
   const charts=$('gx-charts')&&$('gx-charts').checked;
+  const detailCharts=$('gx-detail-charts')&&$('gx-detail-charts').checked;
   let area=document.getElementById('grade-print-area');
   if(!area){area=document.createElement('div');area.id='grade-print-area';document.body.appendChild(area)}
-  area.innerHTML=gradeReportHTML(report,charts);
-  // set document title for PDF filename: YYYY-MM-DD-KID-TrackerGrades[-and-Graphs]
+  let html=gradeReportHTML(report,charts);
+  if(detailCharts)html+=detailChartPagesHTML(GX_KID,GX_TERM);
+  area.innerHTML=html;
   const origTitle=document.title;
   const d=new Date();const ds=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  document.title=ds+'-'+(GX_KID||'All')+'-TrackerGrades'+(charts?'-and-Graphs':'');
+  document.title=ds+'-'+(GX_KID||'All')+'-TrackerGrades'+(charts||detailCharts?'-and-Graphs':'');
   window.print();
   document.title=origTitle;
 }
@@ -4941,7 +5049,7 @@ window.AT={           // test hooks (headless harness) — not used by the UI
   liveCourses,addCourse,updateCourse,removeCourse,
   wipePreview,performWipe,kidSummary,courseSparkline,
   openGradeImport,giParseAndPreview,giCommit,
-  slopeData,availableTerms,buildGradeReport,gradeReportHTML,reportSparklineSVG,termLabel,openGradeExport,doGradePrint,
+  slopeData,availableTerms,buildGradeReport,gradeReportHTML,reportSparklineSVG,termLabel,openGradeExport,doGradePrint,detailChartPagesHTML,printChartSVG,openGradeForCourse,
   setView,openEdit,saveEdit,openImport,doPreview,doCommitImport,openDetail,closeDetail,toggleItem,deleteItem,openDataHub,closeDataHub,renderItemModal,updateWeightTotal,
   reviewItems,reviewCount,doExportDataJson,buildDataExportPayload,dismissPendingBackup,liveRecordColl,
   get:()=>({ME,DATA,CRYPTO,_scopeChoice,fileId,lockId,dirty,driveDataLoaded,accessToken,saving,VIEW,KFILTER,SHOWDONE,DETAIL_ID,EDIT_KID,IMPORT_ROWS,WEEKSEL,MENU_OPEN,CAL_SUB,CAL_YEAR,CAL_MONTH,CAL_SEL_DATE,CAL_WEEK_OFF,EDIT_SCOPE,EDIT_INSTANCE_DATE,EDIT_BYDAYS,EXPORT_MODE,EXPORT_SEL,EXPORT_FILTER,GRADE_KID,GRADE_SUB,GX_KID,GX_TERM}),
