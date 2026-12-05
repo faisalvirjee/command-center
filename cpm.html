@@ -5024,8 +5024,8 @@ function parseImportPaste(){
       type:LEDGER_TYPES.find(t=>t.toLowerCase()===(typeCandidate||'').toLowerCase())||'',
       phase:matchedPhase?matchedPhase.id:'',
       description:description||'',
-      deposit:parseFloat((deposit||'').replace(/[$,]/g,''))||0,
-      withdrawal:parseFloat((withdrawal||'').replace(/[$,]/g,''))||0
+      deposit:Math.abs(parseFloat((deposit||'').replace(/[$,]/g,''))||0),
+      withdrawal:Math.abs(parseFloat((withdrawal||'').replace(/[$,]/g,''))||0)
     };
   });
   renderImportReview();
