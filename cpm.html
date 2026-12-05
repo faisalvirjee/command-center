@@ -5035,27 +5035,40 @@ function parseImportPaste(){
   if(!lines.length){toast('Paste some rows first','warning');return;}
   _importParsedRows=lines.map(line=>{
     const cells=(line.includes('\t')?line.split('\t'):line.split(',')).map(c=>c.trim());
-    // Column shape depends on cell count:
-    //  4 cells: Date / Description / Deposit / Withdrawal (no Expense Type at all)
-    //  5 cells: Date / Expense Type / Description / Deposit / Withdrawal (the real sheet, today)
-    //  6 cells: Date / Type / Phase / Description / Deposit / Withdrawal (type+phase, no raw category)
-    //  7 cells: Date / Expense Type / Description / Deposit / Withdrawal / CPM Type / CPM Phase (future sheet w/ trailing columns)
-    let date,rawType='',phase='',description,deposit,withdrawal,cpmType='',cpmPhase='';
-    if(cells.length>=7){[date,rawType,description,deposit,withdrawal,cpmType,cpmPhase]=cells;}
-    else if(cells.length===6){[date,cpmType,cpmPhase,description,deposit,withdrawal]=cells;}
-    else if(cells.length===5){[date,rawType,description,deposit,withdrawal]=cells;}
-    else{[date,description,deposit,withdrawal]=cells;}
-    // Type: prefer an explicit CPM Type cell; otherwise use the raw Expense Type only if it
-    // happens to already match CPM's vocabulary exactly (e.g. "Investor Funding") — never guess.
+    // The sheet's layout is fixed on the LEFT (these are always present, never trailing-empty):
+    //   [0] Date   [1] Expense Type   [2] Description
+    // and everything after that is the money columns, plus optional trailing CPM Type / CPM Phase:
+    //   [3] Deposit   [4] Withdrawal   [5] CPM Type?   [6] CPM Phase?
+    // We DON'T key off cell count: copying from Sheets drops trailing EMPTY cells, so a deposit
+    // row (empty Withdrawal) arrives one cell short. Instead, money is routed by SIGN — the sheet
+    // already encodes direction there (deposits positive, withdrawals negative) — which is immune
+    // to trailing-empty trimming. Any unsigned-withdrawal edge case is caught by the mandatory
+    // balance reconciliation downstream.
+    const date=cells[0]||'';
+    const rawType=cells[1]||'';
+    const description=cells[2]||'';
+    let deposit=0,withdrawal=0,cpmType='',cpmPhase='';
+    cells.slice(3).forEach(c=>{
+      const cleaned=(c||'').replace(/[$,\s]/g,'');
+      if(cleaned!==''&&/^-?\$?\d*\.?\d+$/.test(cleaned)){
+        const v=parseFloat(cleaned);
+        if(v<0)withdrawal=Math.abs(v); else if(v>0)deposit=v; // zero ignored
+      } else if(c){
+        // non-numeric trailing text = an optional CPM Type / Phase column (future sheet format)
+        if(!cpmType&&LEDGER_TYPES.some(t=>t.toLowerCase()===c.toLowerCase()))cpmType=c;
+        else{const ph=LEDGER_PHASES.find(p=>p.name.toLowerCase()===c.toLowerCase()||p.id===c);if(ph)cpmPhase=ph.id;}
+      }
+    });
+    // Type: prefer an explicit CPM Type cell; else use the raw Expense Type only if it already
+    // matches CPM's vocabulary (e.g. "Investor Funding", "Loan Draw") — never guess the rest.
     const typeCandidate=cpmType||rawType;
-    const matchedPhase=LEDGER_PHASES.find(p=>p.name.toLowerCase()===(cpmPhase||'').toLowerCase()||p.id===cpmPhase);
     return {
       date:_importParseDate(date),
       type:LEDGER_TYPES.find(t=>t.toLowerCase()===(typeCandidate||'').toLowerCase())||'',
-      phase:matchedPhase?matchedPhase.id:'',
-      description:description||'',
-      deposit:Math.abs(parseFloat((deposit||'').replace(/[$,]/g,''))||0),
-      withdrawal:Math.abs(parseFloat((withdrawal||'').replace(/[$,]/g,''))||0)
+      phase:cpmPhase||'',
+      description:description,
+      deposit:deposit,
+      withdrawal:withdrawal
     };
   });
   renderImportReview();
