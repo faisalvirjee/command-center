@@ -4982,7 +4982,10 @@ function openImportModal(){
 }
 
 function _importFingerprint(r){
-  return [r.date,r.type,r.phase,(r.description||'').trim().toLowerCase(),
+  // Intentionally excludes type/phase: a pasted row may have neither filled in yet,
+  // while the matching ledger entry already does — date+description+amounts is the
+  // part that actually stays identical between the sheet and the ledger.
+  return [r.date,(r.description||'').trim().toLowerCase(),
     (parseFloat(r.deposit)||0).toFixed(2),(parseFloat(r.withdrawal)||0).toFixed(2)].join('|');
 }
 function _importExistingFingerprints(){
@@ -5002,13 +5005,23 @@ function parseImportPaste(){
   if(!lines.length){toast('Paste some rows first','warning');return;}
   _importParsedRows=lines.map(line=>{
     const cells=(line.includes('\t')?line.split('\t'):line.split(',')).map(c=>c.trim());
-    let date,type='',phase='',description,deposit,withdrawal;
-    if(cells.length>=6){[date,type,phase,description,deposit,withdrawal]=cells;}
+    // Column shape depends on cell count:
+    //  4 cells: Date / Description / Deposit / Withdrawal (no Expense Type at all)
+    //  5 cells: Date / Expense Type / Description / Deposit / Withdrawal (the real sheet, today)
+    //  6 cells: Date / Type / Phase / Description / Deposit / Withdrawal (type+phase, no raw category)
+    //  7 cells: Date / Expense Type / Description / Deposit / Withdrawal / CPM Type / CPM Phase (future sheet w/ trailing columns)
+    let date,rawType='',phase='',description,deposit,withdrawal,cpmType='',cpmPhase='';
+    if(cells.length>=7){[date,rawType,description,deposit,withdrawal,cpmType,cpmPhase]=cells;}
+    else if(cells.length===6){[date,cpmType,cpmPhase,description,deposit,withdrawal]=cells;}
+    else if(cells.length===5){[date,rawType,description,deposit,withdrawal]=cells;}
     else{[date,description,deposit,withdrawal]=cells;}
-    const matchedPhase=LEDGER_PHASES.find(p=>p.name.toLowerCase()===(phase||'').toLowerCase()||p.id===phase);
+    // Type: prefer an explicit CPM Type cell; otherwise use the raw Expense Type only if it
+    // happens to already match CPM's vocabulary exactly (e.g. "Investor Funding") — never guess.
+    const typeCandidate=cpmType||rawType;
+    const matchedPhase=LEDGER_PHASES.find(p=>p.name.toLowerCase()===(cpmPhase||'').toLowerCase()||p.id===cpmPhase);
     return {
       date:_importParseDate(date),
-      type:LEDGER_TYPES.includes(type)?type:'',
+      type:LEDGER_TYPES.find(t=>t.toLowerCase()===(typeCandidate||'').toLowerCase())||'',
       phase:matchedPhase?matchedPhase.id:'',
       description:description||'',
       deposit:parseFloat((deposit||'').replace(/[$,]/g,''))||0,
