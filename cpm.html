@@ -643,9 +643,10 @@ tr:hover td .edit-btn{opacity:1;border-color:var(--border2);color:var(--amber)}
 #modal-import-ledger .modal{max-width:980px}
 .import-table th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--text3);padding:7px 6px;border-bottom:1px solid var(--border2);white-space:nowrap}
 .import-table td{padding:5px 6px;border-bottom:1px solid var(--border)}
-.badge-new,.badge-dup{display:inline-block;font-size:10px;font-weight:700;padding:3px 7px;border-radius:5px;letter-spacing:.3px;white-space:nowrap}
+.badge-new,.badge-dup,.badge-maybe{display:inline-block;font-size:10px;font-weight:700;padding:3px 7px;border-radius:5px;letter-spacing:.3px;white-space:nowrap}
 .badge-new{background:var(--green-dim);color:#34d399}
 .badge-dup{background:var(--red-dim);color:#f87171}
+.badge-maybe{background:var(--amber-dim);color:var(--amber2)}
 .import-drift .v{font-family:var(--mono);font-size:16px;font-weight:700}
 .import-drift .l{font-size:10px;text-transform:uppercase;letter-spacing:.5px;margin-top:2px}
 .import-drift.pending{background:var(--card2);border:1px solid var(--border2);color:var(--text3)}
@@ -4981,15 +4982,44 @@ function openImportModal(){
   openModal('modal-import-ledger');
 }
 
-function _importFingerprint(r){
-  // Intentionally excludes type/phase: a pasted row may have neither filled in yet,
-  // while the matching ledger entry already does — date+description+amounts is the
-  // part that actually stays identical between the sheet and the ledger.
-  return [r.date,(r.description||'').trim().toLowerCase(),
-    (parseFloat(r.deposit)||0).toFixed(2),(parseFloat(r.withdrawal)||0).toFixed(2)].join('|');
+// Two-tier duplicate detection against the current project's ledger.
+//   'exact'    — date + description + both amounts identical: an accidental
+//                re-paste of the same rows. Auto-unchecked, hard (red) flag.
+//   'possible' — same deposit AND withdrawal to the penny, within ±3 days,
+//                regardless of wording: catches a row you hand-entered earlier
+//                with a reworded description (e.g. sheet "Wiring Fees" vs ledger
+//                "Wire Transfer Fees"). Left CHECKED — amber "verify" flag — because
+//                same-amount/close-date can legitimately be two distinct payments
+//                (e.g. identical investor checks a day apart), so it must never
+//                silently drop one. The user confirms by unchecking if it's a dup.
+//   'new'      — neither.
+// Amount is the only truly stable field across sheet↔ledger (description gets
+// reworded, dates drift a day or two), so the possible-tier keys off amount+date,
+// not text.
+const _IMPORT_DATE_WINDOW_DAYS=3;
+function _importDateDiffDays(a,b){
+  const da=new Date(a+'T12:00:00'),db=new Date(b+'T12:00:00');
+  if(isNaN(da)||isNaN(db))return Infinity;
+  return Math.abs((da-db)/86400000);
 }
-function _importExistingFingerprints(){
-  return new Set((currentProject.ledger||[]).map(_importFingerprint));
+function _importClassify(r){
+  const led=currentProject.ledger||[];
+  const dep=(parseFloat(r.deposit)||0).toFixed(2);
+  const wd=(parseFloat(r.withdrawal)||0).toFixed(2);
+  const desc=(r.description||'').trim().toLowerCase();
+  const exact=led.some(e=>
+    e.date===r.date &&
+    (e.description||'').trim().toLowerCase()===desc &&
+    (parseFloat(e.deposit)||0).toFixed(2)===dep &&
+    (parseFloat(e.withdrawal)||0).toFixed(2)===wd);
+  if(exact)return 'exact';
+  // Skip the amount-match tier for a zero/zero row — no meaningful amount to match on.
+  if(dep==='0.00'&&wd==='0.00')return 'new';
+  const possible=led.some(e=>
+    (parseFloat(e.deposit)||0).toFixed(2)===dep &&
+    (parseFloat(e.withdrawal)||0).toFixed(2)===wd &&
+    _importDateDiffDays(e.date,r.date)<=_IMPORT_DATE_WINDOW_DAYS);
+  return possible?'possible':'new';
 }
 function _importParseDate(s){
   s=(s||'').trim();
@@ -5041,14 +5071,21 @@ function _importPhaseOptions(sel){
 }
 
 function renderImportReview(){
-  const existing=_importExistingFingerprints();
   const body=document.getElementById('import-review-body');
+  let nNew=0,nPossible=0,nExact=0;
   body.innerHTML=_importParsedRows.map(r=>{
-    const isDup=existing.has(_importFingerprint(r));
+    const cls=_importClassify(r);
+    if(cls==='exact')nExact++; else if(cls==='possible')nPossible++; else nNew++;
     const descEsc=(r.description||'').replace(/"/g,'&quot;');
-    return `<tr style="${isDup?'background:rgba(239,68,68,.06)':''}">
-      <td><input type="checkbox" class="imp-inc" ${isDup?'':'checked'}></td>
-      <td>${isDup?'<span class="badge-dup">⚠ Possible dup</span>':'<span class="badge-new">New</span>'}</td>
+    // exact → red, unchecked (safe to exclude). possible → amber, CHECKED (user verifies). new → green, checked.
+    const rowBg=cls==='exact'?'background:rgba(239,68,68,.06)':cls==='possible'?'background:rgba(245,158,11,.07)':'';
+    const checked=cls==='exact'?'':'checked';
+    const badge=cls==='exact'?'<span class="badge-dup">⚠ Duplicate</span>'
+      :cls==='possible'?'<span class="badge-maybe">⚠ Possible — verify</span>'
+      :'<span class="badge-new">New</span>';
+    return `<tr style="${rowBg}">
+      <td><input type="checkbox" class="imp-inc" ${checked}></td>
+      <td>${badge}</td>
       <td><input type="date" class="imp-date form-input" value="${r.date}" style="width:128px"></td>
       <td><select class="imp-type form-input" style="width:140px">${_importTypeOptions(r.type)}</select></td>
       <td><select class="imp-phase form-input" style="width:150px">${_importPhaseOptions(r.phase)}</select></td>
@@ -5061,9 +5098,11 @@ function renderImportReview(){
       </td>
     </tr>`;
   }).join('');
-  const newCount=_importParsedRows.filter(r=>!existing.has(_importFingerprint(r))).length;
+  const parts=[`${nNew} new`];
+  if(nPossible)parts.push(`${nPossible} to verify`);
+  if(nExact)parts.push(`${nExact} exact duplicate${nExact!==1?'s':''} excluded`);
   document.getElementById('import-review-count').textContent=
-    `${_importParsedRows.length} row(s) pasted — ${newCount} new, ${_importParsedRows.length-newCount} flagged as possible duplicates`;
+    `${_importParsedRows.length} row(s) pasted — ${parts.join(', ')}`;
   body.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',updateImportReconciliation));
   document.getElementById('import-bank-balance').value='';
   updateImportReconciliation();
