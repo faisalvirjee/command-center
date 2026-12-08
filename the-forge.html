@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- The Forge v2.32.0 | Command Center Suite | v2.32.0 = Three items from the margin-debit investigation session. (1) Margin Room wording fix: "Safe to withdraw up to $X before you'd be in margin" was wrong once cash itself can go negative (a margin debit balance) while the cushion is still positive — those are two different things (cash sign vs. distance from the maintenance requirement). Reworded to "before a maintenance call." (2) Cash tile in the Dashboard stats strip now goes red when negative, matching the Unrealized G/L and Wash Sales KPI tiles' existing red-on-negative treatment — text-color only (via the existing .dash-stat.red rule from v2.30.0), not a bordered box, since the stats strip is one shared container with thin dividers rather than individual tile boxes (same visual language the Margin Cushion tile already uses in that same strip). Reached via el('sCash').parentElement rather than adding a new markup id. (3) Stale-expiry detection — surfaced by a real incident: JMKE 11/20/2026 17.50 P sat marked "open" for 17+ days after its expiry with no close/expire/assign transaction ever recorded, silently eating a live-price-mark fetch every cycle (Yahoo can't serve chain data for a past expiration) and never surfacing on its own — it took a multi-screenshot investigation (Schwab Transactions search, then Schwab's live Positions page) to confirm Schwab didn't actually still have it open. ROOT CAUSE of why the UI never flagged it: optsRenderOpenPanelHTML's DTE calc was `Math.max(0, Math.ceil((expD-today)/86400000))` — clamped to a floor of 0, so a past-due expiry just displayed "0 DTE" indistinguishable from "expires today." FIX: new dashStaleOpenOptions() computes the real, UNCLAMPED day count per open leg (realDte, can go negative) — two surfaces: a new Dashboard banner (#dashBannerStale, same seed/wash pattern, gold, "Open Options →" CTA via the existing dashJumpToOpts()) showing count + the worst-overdue leg; and a per-card badge + dashed-red outline (.stale-expiry) on the Options tab's open-positions list itself, right where you'd actually go to review it. The existing clamped `dte` is left untouched for the normal "X DTE" display — realDte is a separate, additive calculation used only to drive the warning. node --check passes (3 blocks). APP_VERSION 2.31.2 → 2.32.0 + lock-screen literal. -->
 <!-- The Forge v2.31.2 | Command Center Suite | v2.31.2 = BUGFIX — margin debit cash rejected by reconciliation. Faisal's account went to a genuine margin debit (Schwab Balance Details: "Cash & Cash Investments Total: -$48,371.07", after buying 100 sh SPY on an assigned put) and the Reconciliation preview card silently refused to let him enter it: typing -48371.07 into Live Schwab cash did nothing because every validation layer assumed cash could never be negative — a wrong assumption baked in back when the feature was built, since margin debits weren't yet part of Faisal's usage. SIX spots, all the same root bug: (1) #impReconCash had min="0" (HTML5 native validation silently blocks/flags negative input); (2) impReconUpdateRunBtn()'s cashOk check required `>= 0`, disabling Run Preview entirely for a negative value; (3) impReconRun() explicitly rejected `cash < 0` with "must be a non-negative number"; (4)-(6) the exact same trio duplicated in the STANDALONE Cash Reconciliation modal (#reconLiveCash min="0", reconRunStep1()'s `< 0` rejection) plus Settings → Cash & Reconcile's seed inputs (#sSchwabCash/#sFidCash min="0" + saveCashOnHand()'s `s >= 0`/`f >= 0` silent no-op, which failed with no visible error at all — just "No valid amounts entered"). Audited runReconciliation() and the Dashboard's cash math (dashKpiTotals, dashFmt) first — both already sign-agnostic (drift = currentCash - computedCash, dashFmt formats negative with a proper "-$" prefix) — so the bug was isolated entirely to these six input gates, not the underlying engine. Fix: removed every `min="0"` and `>= 0`/`< 0` sign check on a live-cash or cash-seed input — all now accept any finite number, rejecting only non-numeric input. Placeholder text on the two reconciliation cash fields now hints "(negative = margin debit)". node --check passes (3 blocks). APP_VERSION 2.31.1 → 2.31.2 + lock-screen literal. -->
 <!-- The Forge v2.31.1 | Command Center Suite | v2.31.1 = BUGFIX, same day as v2.31.0. v2.30.0 added the Margin Equity / Option Requirement fields to the STANDALONE "Cash Reconciliation" modal (#reconModal, reconRunStep1/reconSave) — but Faisal's actual workflow doesn't use that modal. He reconciles via the OLDER, SEPARATE "🪙 Reconciliation preview" card embedded directly in the CSV Import screen (#impReconCard, v1.9.7, impReconRun/impCommit) — a different code path v2.30.0 never touched. Result: the fields he was told about never showed up in the flow he actually uses ("I typically do a CSV export and then import ... copy the exact cash amount and run preview"). Fixed by adding the same two optional fields (#impReconMarginEquity/impReconOptionReq) into impReconCard, the same half-pair validation in impReconRun(), a Margin Cushion preview row in impReconRenderResults(), and persistence to cash.marginHistory[]/last* fields inside impCommit() — written whenever both fields are filled, independent of whether the cash-drift walk came back clean (Schwab's own reported number, not a drift computation, so not gated on drift cleanliness the way lastReconciledCash is). Toast now notes "margin cushion logged" when applicable. Fields reset on both first-render seed and full impReset(). The v2.30.0 standalone modal is left as-is (still valid, just not Faisal's primary path) — both entry points now write the same marginHistory[]/last* fields, so the Dashboard Margin Room card (v2.31.0) works no matter which one is used. node --check passes (3 blocks). APP_VERSION 2.31.0 → 2.31.1 + lock-screen literal. -->
 <!-- The Forge v2.31.0 | Command Center Suite | v2.31.0 = Margin Room card (Faisal: "I'd like to understand how much room I have" + "at some point I need to return the $3500"). Three honestly-scoped pieces, all below the Dashboard stats strip: (1) WITHDRAWAL SLIDER — cushion (from v2.30.0's logged Margin Equity − Option Requirement) minus a chosen withdrawal amount, live green/red (#mrSlider/mrOnSliderInput), range auto-scales to 1.5x the cushion or $20k floor. A fixed "safe to withdraw up to $X" line sits above it independent of slider position. (2) PENDING-RETURN TRACKER — deliberately NOT a binding ledger: a `pendingReturn` boolean toggle added to the Transactions edit modal (cashAdjustment rows only), reversible anytime, multi-select (any number of transfers flaggable at once). Required adding cash.adjustments[] as actual rows in the Transactions log for the first time (new 'cash' category/chip, trnFlattenSchwab loop, trnDeleteRow case, trnIconForType) — previously these existed ONLY for the reconciliation walk, invisible in the UI otherwise. mrSetSliderToPending() jumps the slider straight to the flagged total. (3) CUSHION HISTORY — sparkline + "lowest logged" + "largest single-reconcile drop" computed from v2.30.0's marginHistory[], explicitly framed as retrospective ("what's happened") not predictive: Faisal explicitly accepted this can't model Schwab's real per-position requirement formula (30% vs 40% example he gave) under a hypothetical market move, and asked for "best educated answer with the data we have... a guide, not a 100% decision-maker" — the disclaimer line says exactly that. BUG CAUGHT IN TESTING: trnSaveEditModal called renderTransTab() but never renderAll()/mrRender(), so flagging pendingReturn wouldn't reach the Dashboard until an unrelated action (import, Live Prices) happened to trigger a full re-render — fixed by calling mrRender() directly after save (cheaper than full renderAll()). New CSS: .mr-* card/slider/spark classes, custom range-thumb styling (first range slider in the app). node --check passes (3 blocks). APP_VERSION 2.30.0 → 2.31.0 + lock-screen literal. -->
@@ -1298,6 +1299,11 @@
     .opc-pill.ntm{background:rgba(245,158,11,.13);color:#f59e0b}
     .opc-pill.otm{background:rgba(16,185,129,.12);color:#10b981}
     .opc-pill.unknown{background:var(--bg2);color:var(--text4);font-style:italic}
+    /* v2.32.0 · stale-expiry — an "open" leg whose expiry date has already passed. Distinct from
+       the itm/ntm/otm moneyness border (that's a price signal; this is a data-integrity one), so
+       a dashed red outline rather than reusing the left-border color channel. */
+    .opts-pos-card.stale-expiry{outline:1px dashed var(--red);outline-offset:-1px}
+    .opc-stale-badge{color:var(--red);font-weight:600;white-space:nowrap}
     .opc-right{font-size:10.5px;color:var(--text3);font-family:var(--mono);white-space:nowrap}
     .opc-body{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding-top:4px}
     .opc-field{display:flex;flex-direction:column;gap:1px;min-width:0}
@@ -3168,7 +3174,7 @@
     <div class="lc-icon-brand"></div>
     <div class="lc-title">The Forge</div>
     <div class="lc-sub">Capital Forged. Premium Collected.</div>
-    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.31.2</div>
+    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.32.0</div>
     <div id="loginMode">
       <div class="pw-wrap">
         <input type="password" id="pwInp" class="pw-inp" placeholder="Password"
@@ -3358,6 +3364,17 @@
               <div class="db-title">Wash sale disallowed losses detected</div>
               <div class="db-sub">Wash sale engine — see Taxes tab for full breakdown.</div>
             </div>
+          </div>
+
+          <!-- v2.32.0 · stale-expiry banner — an "open" option whose expiry already passed
+               without a close/expire/assign transaction ever landing in the ledger. -->
+          <div id="dashBannerStale" class="dash-banner stale">
+            <div class="db-icon">⌛</div>
+            <div class="db-body">
+              <div class="db-title" id="dashStaleTitle">—</div>
+              <div class="db-sub">Marked "open" past its expiration date — no close ever recorded. Verify against Schwab's live Positions (not just Transactions history) and close it in The Forge.</div>
+            </div>
+            <button class="db-cta" onclick="dashJumpToOpts()">Open Options →</button>
           </div>
 
           <!-- 8 Hero KPI tiles — 4x2 grid (Phase 4a-1) -->
@@ -5639,7 +5656,7 @@
 /* ════════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════════ */
-const APP_VERSION = "2.31.2";
+const APP_VERSION = "2.32.0";
 const CLIENT_ID   = "305146523481-1gucm4vggu2pmucqjgae0vhb1deavnqb.apps.googleusercontent.com";
 const SCOPES      = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE  = "forge_data.json";
@@ -9562,8 +9579,19 @@ function dashRenderKPIs(){
     mtdVal.classList.add(k.mtd < 0 ? 'red' : 'green');
   }
 
-  // ═══ Stats strip (unchanged) ═════════════════════════════
+  // ═══ Stats strip ═════════════════════════════════════════
   dashSetT('sCash',     dashFmt(k.cash));
+  // v2.32.0 · Red when negative — a margin debit balance is a real warning state, same visual
+  // treatment Unrealized G/L and Wash Sales already get. The tile has no id of its own; reach
+  // its wrapper via the value element's parent rather than adding a new markup id.
+  {
+    const cashVal = el('sCash');
+    const cashTile = cashVal && cashVal.parentElement;
+    if(cashTile){
+      cashTile.classList.remove('red');
+      if(k.cash < 0) cashTile.classList.add('red');
+    }
+  }
   dashSetT('sEtfVal',   dashFmt(k.etfVal));
   dashSetT('sStkVal',   dashFmt(k.stkVal));
   dashSetT('sOptColl',  dashFmt(k.optColl));
@@ -9645,8 +9673,11 @@ function mrRender(){
     cushionEl.textContent = (cash.lastMarginCushion >= 0 ? '+' : '') + dashFmt(cash.lastMarginCushion);
     cushionEl.classList.add(cash.lastMarginCushion >= 0 ? 'green' : 'red');
     asOfEl.textContent = 'as of ' + cash.lastMarginDate;
+    // v2.32.0 · "before you'd be in margin" was wrong once cash itself can be negative (a margin
+    // debit balance) while the cushion is still positive — those are two different things. The
+    // cushion is specifically about the maintenance-call threshold, so say that instead.
     safeEl.innerHTML = cash.lastMarginCushion >= 0
-      ? `Safe to withdraw up to <b>${dashFmt(cash.lastMarginCushion)}</b> today before you'd be in margin (at this reading).`
+      ? `Safe to withdraw up to <b>${dashFmt(cash.lastMarginCushion)}</b> today before a maintenance call (at this reading).`
       : `<b style="color:var(--red)">Already past the edge by ${dashFmt(Math.abs(cash.lastMarginCushion))}</b> at this reading — this is the situation that triggers a Schwab call.`;
     if(sliderBlock) sliderBlock.style.display = '';
     if(slider){
@@ -9751,6 +9782,28 @@ function dashRenderRealizedTile(valueId, sub1Id, sub2Id, pl, stYtd, ltYtd, sellC
   }
 }
 
+/* v2.32.0 · Stale-expiry detector — an optionTrades[] row with status:'open' whose expiry has
+   already passed. Surfaced by the JMKE 11/20/2026 17.50 P case: Schwab's live Positions page
+   confirmed it wasn't actually open anymore, but nothing in Transactions history ever closed it
+   here, so it sat silently "open" for weeks and ate a live-price-mark fetch every time with no
+   way to succeed (Yahoo doesn't serve chain data for a past expiration). This would have
+   surfaced that on its own instead of needing a multi-screenshot investigation. Uses the same
+   real (unclamped) day-count optsRenderOpenPanelHTML computes per row — see that function for
+   why the UI's normal DTE display clamps to 0 and would never show this on its own. */
+function dashStaleOpenOptions(){
+  const s = appData.schwab || {};
+  const today = new Date();
+  const items = [];
+  for(const t of (s.optionTrades||[])){
+    if(t.status !== 'open') continue;
+    const expD = dashParseDate(t.expiry);
+    if(!expD) continue;
+    const realDte = Math.round((expD - today) / 86400000);
+    if(realDte < 0) items.push({ trade:t, daysPast: Math.abs(realDte) });
+  }
+  return { count: items.length, items };
+}
+
 /* ── Render: conditional banners (silence-as-signal) ─────── */
 function dashRenderBanners(){
   const seed = dashSeedLotHealthCount();
@@ -9779,6 +9832,19 @@ function dashRenderBanners(){
         `${wash.counts.high} HIGH · ${wash.counts.medium} MEDIUM · review in Taxes → Wash Sales`;
     } else {
       wb.classList.remove('show');
+    }
+  }
+  // v2.32.0 · Stale-expiry banner — open option(s) whose expiry has already passed.
+  const stb = el('dashBannerStale');
+  if(stb){
+    const stale = dashStaleOpenOptions();
+    if(stale.count > 0){
+      stb.classList.add('show');
+      const worst = stale.items.reduce((m,i) => i.daysPast > m.daysPast ? i : m, stale.items[0]);
+      dashSetT('dashStaleTitle',
+        `${stale.count} open option${stale.count===1?'':'s'} past expiry · ${dashEscape(worst.trade.fullSymbol||worst.trade.underlying||'')} — ${worst.daysPast}d overdue`);
+    } else {
+      stb.classList.remove('show');
     }
   }
 }
@@ -15899,7 +15965,12 @@ function optsRenderOpenPanelHTML(){
     const typ = String(t.optType||'').toUpperCase();
     const typLabel = typ.startsWith('P') ? 'Put' : (typ.startsWith('C') ? 'Call' : typ);
     const expD = dashParseDate(t.expiry);
+    // v2.32.0 · realDte is the UNCLAMPED day count — can go negative for a stale "open" leg
+    // whose expiry has passed with no close ever recorded. The existing dte (clamped to 0) is
+    // kept as-is for the normal "X DTE" display; realDte only drives the stale badge below.
+    const realDte = expD ? Math.round((expD - today) / 86400000) : null;
     const dte = expD ? Math.max(0, Math.ceil((expD - today) / 86400000)) : null;
+    const isStaleExpiry = realDte != null && realDte < 0;
     const heldDays = t.stoDate ? Math.max(0, Math.ceil((today - dashParseDate(t.stoDate)) / 86400000)) : null;
     let pillTxt, pillCls;
     if(cls.tier === 'unknown'){ pillTxt = 'price pending'; pillCls = 'unknown'; }
@@ -15947,8 +16018,11 @@ function optsRenderOpenPanelHTML(){
           + `</div>`;
       }
     }
+    const staleBadge = isStaleExpiry
+      ? `<span class="opc-stale-badge">⌛ ${Math.abs(realDte)}d past expiry — verify vs. Schwab Positions</span> · `
+      : '';
     return `
-      <div class="opts-pos-card ${pillCls}">
+      <div class="opts-pos-card ${pillCls}${isStaleExpiry?' stale-expiry':''}">
         <div class="opc-top">
           <div class="opc-left">
             <span class="opc-sym">${dashEscape(t.underlying||'—')}</span>
@@ -15956,7 +16030,7 @@ function optsRenderOpenPanelHTML(){
             <span class="opc-pill ${pillCls}">${pillTxt}</span>
             ${rollBadge}
           </div>
-          <div class="opc-right">${dte!=null?dte+' DTE':'—'} · ${heldDays!=null?heldDays+'d held':'—'}</div>
+          <div class="opc-right">${staleBadge}${dte!=null?dte+' DTE':'—'} · ${heldDays!=null?heldDays+'d held':'—'}</div>
         </div>
         <div class="opc-body">
           <div class="opc-field"><div class="opc-f-label">Underlying</div><div class="opc-f-value">${underlying}</div></div>
