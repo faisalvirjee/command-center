@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- The Forge v2.33.1 | Command Center Suite | v2.33.1 = Two reconcile-UX refinements Faisal asked for after live-testing v2.33.0. (1) PREVIEW-BEFORE-COMMIT SOFT GUARD — he hit Confirm before Run Preview and it committed; the old code silently auto-ran the preview and committed in the same click, so he never SAW the drift/margin numbers before they were locked in (the real blind spot — not a skipped calc). Now: a current preview = _impReconState.postResult present, and impReconOnInput() already nulls that the instant any reconcile field changes, so 'edited a value after previewing' counts as stale too. On Confirm with cash entered but no current preview, impCommit() runs the preview, toasts 'review then Confirm again', and RETURNS without committing — a second Confirm (now that postResult is current) commits. Soft by choice (his call): one extra click only when the mistake is about to happen, zero friction when he did preview. The separate no-cash-at-all path keeps its existing hard confirm() to import without reconciling (deliberate escape). (2) FIELD ORDER now mirrors his Schwab Balance Details scan path — left column top→bottom (Live cash, then Option Requirement), then right column top→bottom (MTD Interest Owed, Margin Equity, Margin Rate), with Snapshot date moved last (auto-filled, not copied from Schwab). The two optional both-or-neither pairs are interleaved as a result, which is fine — pair validation is order-independent; this is purely copy-paste-tab-down convenience. node --check passes (3 blocks); guard decision table headless-tested (cash-no-preview→stop, previewed-then-edited→stop, current-preview→commit, no-cash→skip dialog, second-confirm→commit) with the modeled condition verified verbatim against source; all 6 reconcile field ids confirmed intact/unique after the reorder. APP_VERSION 2.33.0 → 2.33.1 + lock-screen literal. -->
 <!-- The Forge v2.33.0 | Command Center Suite | v2.33.0 = Margin interest tracking + collapsible Margin Room (Faisal now carries a real debit balance; Schwab started charging interest). FIVE parts. (1) TWO-TRACK MODEL — the key insight from his two screenshots: Cash & Cash Investments (-$48,371.07) and Balance Subject to Interest ($48,382.63) differ by exactly the Month-to-Date Interest Owed ($11.56) because interest compounds daily before it posts. So two distinct numbers: ACCRUED (Schwab's running MTD estimate, not yet a realized cost) and POSTED (the real charge once it hits cash). (2) ACCRUAL SNAPSHOT — MTD Interest Owed + Margin Rate added as a second independent both-or-neither optional pair in the IMPORT reconcile card (#impReconMtdInt/#impReconMarginRate, impReconRun validation, stored into the same marginHistory[] entry as the cushion pair via impCommit; both pairs now coexist per entry, written if either is present). Gives a margin-rate-change history for free. (3) POSTED CHARGES — new schwab.cash.marginInterestCharges[] array, amounts stored NEGATIVE (an expense), kept entirely separate from Credit Interest income (different tax treatment, never netted). Entered via a new manual-entry type 'Margin Interest Charge' (Schwab; positive input, sign-flipped on commit). CSV import-matching deferred — don't know Schwab's exact action label until a real charge posts, same discipline as Special Qual Div. (4) YTD GAINS now subtracts POSTED margin interest only (mrMarginInterestYtd, current-year, already-negative) — accrued is deliberately excluded (not realized yet); sub-label updated to 'div + opt + int + stk + etf − margin int'. New Dashboard tile 'Margin Int YTD' (stats strip grown 8→9 cols): headline = posted cost (red when negative), muted sub-line = latest accrued-not-yet-posted snapshot + date, so the two never blur. New 'Margin Interest' subsection in the Margin Room card: Rate / MTD accrued / YTD posted + a rate-change line that stays silent until a rate actually differs between readings. (5) COLLAPSIBLE MARGIN ROOM (his request — dashboard got noisy) — #mrCard.collapsed via appData.settings.marginRoomCollapsed, DEFAULT collapsed (true when unset), chevron toggle (mrToggleCollapse persists via autoSave); header keeps a one-line cushion summary while collapsed so it's still glanceable. (6) TAXES tab — Form 4952 investment-interest-expense note appended to After-Tax Estimate (taxesMarginInterestNoteHTML), SILENT until a real charge is posted; shows the paid amount + a rough 'income pool that counts without an election' (non-qual divs + taxable interest) as a gut-check, explicitly NOT a deduction calculator and marked not-tax-advice — qualified-div/LTCG election is CPA territory. SCOPE NOTE: interest fields added to the import reconcile flow (Faisal's actual path) but NOT the standalone Cash Reconciliation modal — both share marginHistory[] so no data split. node --check passes (3 blocks); headless-tested YTD math, current-year filtering, collapse default/toggle/persist against the app's real dashParseDate. APP_VERSION 2.32.0 → 2.33.0 + lock-screen literal. -->
 <!-- The Forge v2.32.0 | Command Center Suite | v2.32.0 = Three items from the margin-debit investigation session. (1) Margin Room wording fix: "Safe to withdraw up to $X before you'd be in margin" was wrong once cash itself can go negative (a margin debit balance) while the cushion is still positive — those are two different things (cash sign vs. distance from the maintenance requirement). Reworded to "before a maintenance call." (2) Cash tile in the Dashboard stats strip now goes red when negative, matching the Unrealized G/L and Wash Sales KPI tiles' existing red-on-negative treatment — text-color only (via the existing .dash-stat.red rule from v2.30.0), not a bordered box, since the stats strip is one shared container with thin dividers rather than individual tile boxes (same visual language the Margin Cushion tile already uses in that same strip). Reached via el('sCash').parentElement rather than adding a new markup id. (3) Stale-expiry detection — surfaced by a real incident: JMKE 11/20/2026 17.50 P sat marked "open" for 17+ days after its expiry with no close/expire/assign transaction ever recorded, silently eating a live-price-mark fetch every cycle (Yahoo can't serve chain data for a past expiration) and never surfacing on its own — it took a multi-screenshot investigation (Schwab Transactions search, then Schwab's live Positions page) to confirm Schwab didn't actually still have it open. ROOT CAUSE of why the UI never flagged it: optsRenderOpenPanelHTML's DTE calc was `Math.max(0, Math.ceil((expD-today)/86400000))` — clamped to a floor of 0, so a past-due expiry just displayed "0 DTE" indistinguishable from "expires today." FIX: new dashStaleOpenOptions() computes the real, UNCLAMPED day count per open leg (realDte, can go negative) — two surfaces: a new Dashboard banner (#dashBannerStale, same seed/wash pattern, gold, "Open Options →" CTA via the existing dashJumpToOpts()) showing count + the worst-overdue leg; and a per-card badge + dashed-red outline (.stale-expiry) on the Options tab's open-positions list itself, right where you'd actually go to review it. The existing clamped `dte` is left untouched for the normal "X DTE" display — realDte is a separate, additive calculation used only to drive the warning. node --check passes (3 blocks). APP_VERSION 2.31.2 → 2.32.0 + lock-screen literal. -->
 <!-- The Forge v2.31.2 | Command Center Suite | v2.31.2 = BUGFIX — margin debit cash rejected by reconciliation. Faisal's account went to a genuine margin debit (Schwab Balance Details: "Cash & Cash Investments Total: -$48,371.07", after buying 100 sh SPY on an assigned put) and the Reconciliation preview card silently refused to let him enter it: typing -48371.07 into Live Schwab cash did nothing because every validation layer assumed cash could never be negative — a wrong assumption baked in back when the feature was built, since margin debits weren't yet part of Faisal's usage. SIX spots, all the same root bug: (1) #impReconCash had min="0" (HTML5 native validation silently blocks/flags negative input); (2) impReconUpdateRunBtn()'s cashOk check required `>= 0`, disabling Run Preview entirely for a negative value; (3) impReconRun() explicitly rejected `cash < 0` with "must be a non-negative number"; (4)-(6) the exact same trio duplicated in the STANDALONE Cash Reconciliation modal (#reconLiveCash min="0", reconRunStep1()'s `< 0` rejection) plus Settings → Cash & Reconcile's seed inputs (#sSchwabCash/#sFidCash min="0" + saveCashOnHand()'s `s >= 0`/`f >= 0` silent no-op, which failed with no visible error at all — just "No valid amounts entered"). Audited runReconciliation() and the Dashboard's cash math (dashKpiTotals, dashFmt) first — both already sign-agnostic (drift = currentCash - computedCash, dashFmt formats negative with a proper "-$" prefix) — so the bug was isolated entirely to these six input gates, not the underlying engine. Fix: removed every `min="0"` and `>= 0`/`< 0` sign check on a live-cash or cash-seed input — all now accept any finite number, rejecting only non-numeric input. Placeholder text on the two reconciliation cash fields now hints "(negative = margin debit)". node --check passes (3 blocks). APP_VERSION 2.31.1 → 2.31.2 + lock-screen literal. -->
@@ -3184,7 +3185,7 @@
     <div class="lc-icon-brand"></div>
     <div class="lc-title">The Forge</div>
     <div class="lc-sub">Capital Forged. Premium Collected.</div>
-    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.33.0</div>
+    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.33.1</div>
     <div id="loginMode">
       <div class="pw-wrap">
         <input type="password" id="pwInp" class="pw-inp" placeholder="Password"
@@ -4384,29 +4385,29 @@
             </div>
             <span class="imp-recon-req">required</span>
           </div>
+          <!-- v2.33.1 · Field order mirrors Schwab's Balance Details scan path (Faisal's request):
+               LEFT column top→bottom (Cash Balance, then Option Requirement under Option Details),
+               then RIGHT column top→bottom (Month to Date Interest Owed, Margin Equity, Margin Rate).
+               So the two optional pairs are interleaved by design — validation (both-or-neither per
+               pair) is order-independent, so this is purely a copy-paste-tab-down convenience. -->
           <div class="imp-recon-inputs">
             <span class="lbl">Live Schwab cash</span>
             <input type="number" id="impReconCash" step="0.01" placeholder="$0.00 (negative = margin debit)" oninput="impReconOnInput()">
             <button class="imp-recon-runbtn" id="impReconRunBtn" onclick="impReconRun()" disabled>Run preview</button>
-            <span class="lbl">Snapshot date</span>
-            <input type="date" id="impReconDate" oninput="impReconOnInput()">
-            <span></span>
-            <!-- v2.31.1 · Margin Equity + Option Requirement — optional, from Schwab's Balance
-                 Details page. Powers the Dashboard Margin Room card. Both blank = skipped;
-                 filling one without the other is rejected in impReconRun(). -->
-            <span class="lbl">Margin Equity <span style="color:var(--text3);font-weight:400">(optional)</span></span>
-            <input type="number" id="impReconMarginEquity" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
-            <span></span>
             <span class="lbl">Option Requirement <span style="color:var(--text3);font-weight:400">(optional)</span></span>
             <input type="number" id="impReconOptionReq" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
             <span></span>
-            <!-- v2.33.0 · Margin interest — optional, from Schwab's Balance Details → Margin Details.
-                 Independent both-or-neither pair, separate from Equity/Requirement above. -->
             <span class="lbl">MTD Interest Owed <span style="color:var(--text3);font-weight:400">(optional)</span></span>
             <input type="number" id="impReconMtdInt" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
             <span></span>
+            <span class="lbl">Margin Equity <span style="color:var(--text3);font-weight:400">(optional)</span></span>
+            <input type="number" id="impReconMarginEquity" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
+            <span></span>
             <span class="lbl">Margin Rate % <span style="color:var(--text3);font-weight:400">(optional)</span></span>
             <input type="number" id="impReconMarginRate" step="0.001" placeholder="8.600" oninput="impReconOnInput()">
+            <span></span>
+            <span class="lbl">Snapshot date</span>
+            <input type="date" id="impReconDate" oninput="impReconOnInput()">
             <span></span>
           </div>
           <div id="impReconErr" class="imp-recon-err"></div>
@@ -5688,7 +5689,7 @@
 /* ════════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════════ */
-const APP_VERSION = "2.33.0";
+const APP_VERSION = "2.33.1";
 const CLIENT_ID   = "305146523481-1gucm4vggu2pmucqjgae0vhb1deavnqb.apps.googleusercontent.com";
 const SCOPES      = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE  = "forge_data.json";
@@ -19244,17 +19245,33 @@ function impCommit() {
   const totalNew = Object.values(c).reduce((a,s)=>a+s.new.length,0);
   if (totalNew === 0) return;
 
-  // v1.9.7 — Soft-prompt safety net for Schwab: if user clicks Confirm with no
-  // live cash entered, give them one chance to go back and fill it in.
-  if(broker === 'schwab' && (!_impReconState || _impReconState.liveCash == null)){
+  // v2.33.1 — Preview-before-commit guard (Schwab). A current preview = _impReconState.postResult
+  // present; impReconOnInput() nulls it the moment any reconcile field changes, so "edited a
+  // number after previewing" counts as not-previewed too (that was the real blind spot — you
+  // could preview, tweak a value, then commit against stale results). Three cases:
+  //   · no cash at all → existing hard confirm() to import WITHOUT reconciling (deliberate escape)
+  //   · cash entered but no current preview → SOFT GUARD: run the preview, surface it, and STOP
+  //     so the numbers are on screen to review; a second Confirm then commits (catches the
+  //     confirm-before-preview mistake without adding friction when you did preview)
+  //   · current preview present → fall through and commit
+  if(broker === 'schwab'){
     const cashInput = el('impReconCash');
-    const hasInput = cashInput && cashInput.value.trim() !== '';
-    if(!hasInput){
-      const proceed = confirm('Skip reconciliation and import without verifying drift?\n\nClick Cancel to fill in the live Schwab cash and run the reconciliation preview first.\nClick OK to import without reconciling.');
-      if(!proceed) return;
-    } else {
-      // Cash was entered but Run preview was never clicked — auto-run it before commit
-      impReconRun();
+    const hasCash = cashInput && cashInput.value.trim() !== '';
+    const previewCurrent = _impReconState && _impReconState.postResult;
+    if(!previewCurrent){
+      if(!hasCash){
+        const proceed = confirm('Skip reconciliation and import without verifying drift?\n\nClick Cancel to fill in the live Schwab cash and run the reconciliation preview first.\nClick OK to import without reconciling.');
+        if(!proceed) return;
+      } else {
+        impReconRun(); // run it now so drift + margin are on screen
+        if(_impReconState && _impReconState.postResult){
+          // Preview succeeded — stop here so the user actually reviews before a second Confirm.
+          toast('Preview updated — review the drift and margin numbers, then Confirm again to commit.', 'warning');
+        }
+        // If impReconRun() errored (bad cash / half-filled margin pair) it already showed the
+        // message and left postResult null; either way, never commit on this click.
+        return;
+      }
     }
   }
 
