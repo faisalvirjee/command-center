@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- The Forge v2.33.0 | Command Center Suite | v2.33.0 = Margin interest tracking + collapsible Margin Room (Faisal now carries a real debit balance; Schwab started charging interest). FIVE parts. (1) TWO-TRACK MODEL — the key insight from his two screenshots: Cash & Cash Investments (-$48,371.07) and Balance Subject to Interest ($48,382.63) differ by exactly the Month-to-Date Interest Owed ($11.56) because interest compounds daily before it posts. So two distinct numbers: ACCRUED (Schwab's running MTD estimate, not yet a realized cost) and POSTED (the real charge once it hits cash). (2) ACCRUAL SNAPSHOT — MTD Interest Owed + Margin Rate added as a second independent both-or-neither optional pair in the IMPORT reconcile card (#impReconMtdInt/#impReconMarginRate, impReconRun validation, stored into the same marginHistory[] entry as the cushion pair via impCommit; both pairs now coexist per entry, written if either is present). Gives a margin-rate-change history for free. (3) POSTED CHARGES — new schwab.cash.marginInterestCharges[] array, amounts stored NEGATIVE (an expense), kept entirely separate from Credit Interest income (different tax treatment, never netted). Entered via a new manual-entry type 'Margin Interest Charge' (Schwab; positive input, sign-flipped on commit). CSV import-matching deferred — don't know Schwab's exact action label until a real charge posts, same discipline as Special Qual Div. (4) YTD GAINS now subtracts POSTED margin interest only (mrMarginInterestYtd, current-year, already-negative) — accrued is deliberately excluded (not realized yet); sub-label updated to 'div + opt + int + stk + etf − margin int'. New Dashboard tile 'Margin Int YTD' (stats strip grown 8→9 cols): headline = posted cost (red when negative), muted sub-line = latest accrued-not-yet-posted snapshot + date, so the two never blur. New 'Margin Interest' subsection in the Margin Room card: Rate / MTD accrued / YTD posted + a rate-change line that stays silent until a rate actually differs between readings. (5) COLLAPSIBLE MARGIN ROOM (his request — dashboard got noisy) — #mrCard.collapsed via appData.settings.marginRoomCollapsed, DEFAULT collapsed (true when unset), chevron toggle (mrToggleCollapse persists via autoSave); header keeps a one-line cushion summary while collapsed so it's still glanceable. (6) TAXES tab — Form 4952 investment-interest-expense note appended to After-Tax Estimate (taxesMarginInterestNoteHTML), SILENT until a real charge is posted; shows the paid amount + a rough 'income pool that counts without an election' (non-qual divs + taxable interest) as a gut-check, explicitly NOT a deduction calculator and marked not-tax-advice — qualified-div/LTCG election is CPA territory. SCOPE NOTE: interest fields added to the import reconcile flow (Faisal's actual path) but NOT the standalone Cash Reconciliation modal — both share marginHistory[] so no data split. node --check passes (3 blocks); headless-tested YTD math, current-year filtering, collapse default/toggle/persist against the app's real dashParseDate. APP_VERSION 2.32.0 → 2.33.0 + lock-screen literal. -->
 <!-- The Forge v2.32.0 | Command Center Suite | v2.32.0 = Three items from the margin-debit investigation session. (1) Margin Room wording fix: "Safe to withdraw up to $X before you'd be in margin" was wrong once cash itself can go negative (a margin debit balance) while the cushion is still positive — those are two different things (cash sign vs. distance from the maintenance requirement). Reworded to "before a maintenance call." (2) Cash tile in the Dashboard stats strip now goes red when negative, matching the Unrealized G/L and Wash Sales KPI tiles' existing red-on-negative treatment — text-color only (via the existing .dash-stat.red rule from v2.30.0), not a bordered box, since the stats strip is one shared container with thin dividers rather than individual tile boxes (same visual language the Margin Cushion tile already uses in that same strip). Reached via el('sCash').parentElement rather than adding a new markup id. (3) Stale-expiry detection — surfaced by a real incident: JMKE 11/20/2026 17.50 P sat marked "open" for 17+ days after its expiry with no close/expire/assign transaction ever recorded, silently eating a live-price-mark fetch every cycle (Yahoo can't serve chain data for a past expiration) and never surfacing on its own — it took a multi-screenshot investigation (Schwab Transactions search, then Schwab's live Positions page) to confirm Schwab didn't actually still have it open. ROOT CAUSE of why the UI never flagged it: optsRenderOpenPanelHTML's DTE calc was `Math.max(0, Math.ceil((expD-today)/86400000))` — clamped to a floor of 0, so a past-due expiry just displayed "0 DTE" indistinguishable from "expires today." FIX: new dashStaleOpenOptions() computes the real, UNCLAMPED day count per open leg (realDte, can go negative) — two surfaces: a new Dashboard banner (#dashBannerStale, same seed/wash pattern, gold, "Open Options →" CTA via the existing dashJumpToOpts()) showing count + the worst-overdue leg; and a per-card badge + dashed-red outline (.stale-expiry) on the Options tab's open-positions list itself, right where you'd actually go to review it. The existing clamped `dte` is left untouched for the normal "X DTE" display — realDte is a separate, additive calculation used only to drive the warning. node --check passes (3 blocks). APP_VERSION 2.31.2 → 2.32.0 + lock-screen literal. -->
 <!-- The Forge v2.31.2 | Command Center Suite | v2.31.2 = BUGFIX — margin debit cash rejected by reconciliation. Faisal's account went to a genuine margin debit (Schwab Balance Details: "Cash & Cash Investments Total: -$48,371.07", after buying 100 sh SPY on an assigned put) and the Reconciliation preview card silently refused to let him enter it: typing -48371.07 into Live Schwab cash did nothing because every validation layer assumed cash could never be negative — a wrong assumption baked in back when the feature was built, since margin debits weren't yet part of Faisal's usage. SIX spots, all the same root bug: (1) #impReconCash had min="0" (HTML5 native validation silently blocks/flags negative input); (2) impReconUpdateRunBtn()'s cashOk check required `>= 0`, disabling Run Preview entirely for a negative value; (3) impReconRun() explicitly rejected `cash < 0` with "must be a non-negative number"; (4)-(6) the exact same trio duplicated in the STANDALONE Cash Reconciliation modal (#reconLiveCash min="0", reconRunStep1()'s `< 0` rejection) plus Settings → Cash & Reconcile's seed inputs (#sSchwabCash/#sFidCash min="0" + saveCashOnHand()'s `s >= 0`/`f >= 0` silent no-op, which failed with no visible error at all — just "No valid amounts entered"). Audited runReconciliation() and the Dashboard's cash math (dashKpiTotals, dashFmt) first — both already sign-agnostic (drift = currentCash - computedCash, dashFmt formats negative with a proper "-$" prefix) — so the bug was isolated entirely to these six input gates, not the underlying engine. Fix: removed every `min="0"` and `>= 0`/`< 0` sign check on a live-cash or cash-seed input — all now accept any finite number, rejecting only non-numeric input. Placeholder text on the two reconciliation cash fields now hints "(negative = margin debit)". node --check passes (3 blocks). APP_VERSION 2.31.1 → 2.31.2 + lock-screen literal. -->
 <!-- The Forge v2.31.1 | Command Center Suite | v2.31.1 = BUGFIX, same day as v2.31.0. v2.30.0 added the Margin Equity / Option Requirement fields to the STANDALONE "Cash Reconciliation" modal (#reconModal, reconRunStep1/reconSave) — but Faisal's actual workflow doesn't use that modal. He reconciles via the OLDER, SEPARATE "🪙 Reconciliation preview" card embedded directly in the CSV Import screen (#impReconCard, v1.9.7, impReconRun/impCommit) — a different code path v2.30.0 never touched. Result: the fields he was told about never showed up in the flow he actually uses ("I typically do a CSV export and then import ... copy the exact cash amount and run preview"). Fixed by adding the same two optional fields (#impReconMarginEquity/impReconOptionReq) into impReconCard, the same half-pair validation in impReconRun(), a Margin Cushion preview row in impReconRenderResults(), and persistence to cash.marginHistory[]/last* fields inside impCommit() — written whenever both fields are filled, independent of whether the cash-drift walk came back clean (Schwab's own reported number, not a drift computation, so not gated on drift cleanliness the way lastReconciledCash is). Toast now notes "margin cushion logged" when applicable. Fields reset on both first-render seed and full impReset(). The v2.30.0 standalone modal is left as-is (still valid, just not Faisal's primary path) — both entry points now write the same marginHistory[]/last* fields, so the Dashboard Margin Room card (v2.31.0) works no matter which one is used. node --check passes (3 blocks). APP_VERSION 2.31.0 → 2.31.1 + lock-screen literal. -->
@@ -357,7 +358,16 @@
     .mr-btn-sm{background:var(--card2);border:1px solid var(--border2);color:var(--text2);
       border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer;margin-top:4px}
     .mr-btn-sm:hover{border-color:var(--acc);color:var(--acc)}
+    .mr-hdr{cursor:pointer;user-select:none}
+    .mr-chevron{display:inline-block;color:var(--text3);font-size:11px;margin-right:4px;transition:transform .15s}
+    .mr-card.collapsed .mr-chevron{transform:none}
+    .mr-card:not(.collapsed) .mr-chevron{transform:rotate(90deg)}
+    .mr-card.collapsed #mrBody{display:none}
     .mr-sec{border-top:1px dashed var(--border2);padding-top:11px;margin-top:11px}
+    .mr-int-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+    .mr-int-cell .l{font-size:10px;color:var(--text3)}
+    .mr-int-cell .v{font-size:14px;font-weight:600;font-family:var(--mono);color:var(--text)}
+    .mr-int-note{font-size:10px;color:var(--text4);margin-top:8px;line-height:1.4}
     .mr-sec-l{font-size:10.5px;color:var(--text3);margin-bottom:7px}
     .mr-pending-row{display:flex;justify-content:space-between;font-size:11.5px;color:var(--text2);padding:3px 0}
     .mr-pending-total{font-size:13px;font-weight:600;color:var(--text);margin-top:5px}
@@ -369,7 +379,7 @@
     .mr-stat-row .v{color:var(--text2)}
     .mr-disclaimer{font-size:10px;color:var(--text4);margin-top:8px;line-height:1.4}
     /* ── 8-item stats strip (v2.30.0 added Margin Cushion, was 7) ── */
-    .dash-stats{display:grid;grid-template-columns:repeat(8,1fr);gap:0;
+    .dash-stats{display:grid;grid-template-columns:repeat(9,1fr);gap:0;
       background:var(--card);border:1px solid var(--border);border-radius:10px;
       padding:12px 6px;margin-bottom:10px}
     .dash-stat{display:flex;flex-direction:column;gap:3px;
@@ -3174,7 +3184,7 @@
     <div class="lc-icon-brand"></div>
     <div class="lc-title">The Forge</div>
     <div class="lc-sub">Capital Forged. Premium Collected.</div>
-    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.32.0</div>
+    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.33.0</div>
     <div id="loginMode">
       <div class="pw-wrap">
         <input type="password" id="pwInp" class="pw-inp" placeholder="Password"
@@ -3392,7 +3402,7 @@
             <div class="dash-kpi amber">
               <div class="dk-label">Total YTD Gains</div>
               <div class="dk-value amber" id="kYtdGains">—</div>
-              <div class="dk-sub">div + opt + int + stk + etf</div>
+              <div class="dk-sub">div + opt + int + stk + etf − margin int</div>
             </div>
 
             <div class="dash-kpi red">
@@ -3450,11 +3460,19 @@
             <div class="dash-stat gold"><div class="ds-l">ETF Divs YTD</div><div class="ds-v" id="sEtfDivs">—</div></div>
             <div class="dash-stat green"><div class="ds-l">Stk Divs YTD</div><div class="ds-v" id="sStkDivs">—</div></div>
             <div class="dash-stat"><div class="ds-l">Interest YTD</div><div class="ds-v" id="sInt">—</div></div>
+            <div class="dash-stat" id="sMarginIntTile" title="Margin interest charged this year (posted, real cash cost). Sub-line shows Schwab's latest accrued-but-not-yet-charged reading.">
+              <div class="ds-l">Margin Int YTD</div><div class="ds-v" id="sMarginIntYtd">—</div><div class="ds-s" id="sMarginIntSub"></div>
+            </div>
           </div>
 
-          <!-- Margin Room card (v2.31.0) -->
-          <div class="mr-card">
-            <div class="mr-hdr"><span class="t">🛟 MARGIN ROOM</span><span class="sub">· from your logged Balance Details readings</span></div>
+          <!-- Margin Room card (v2.31.0; collapsible v2.33.0) -->
+          <div class="mr-card" id="mrCard">
+            <div class="mr-hdr" id="mrHeader" onclick="mrToggleCollapse()" title="Click to expand / collapse">
+              <span class="mr-chevron" id="mrChevron">▸</span>
+              <span class="t">🛟 MARGIN ROOM</span>
+              <span class="sub" id="mrHeaderSummary">· from your logged Balance Details readings</span>
+            </div>
+            <div id="mrBody">
             <div class="mr-cushion" id="mrCushion">—</div>
             <div class="mr-asof" id="mrAsOf"></div>
             <div class="mr-safe" id="mrSafeLine">Log a Margin Equity + Option Requirement reading at your next Cash Reconciliation to unlock this.</div>
@@ -3476,6 +3494,12 @@
               <div id="mrSparkHost"><div class="mr-empty">Log a few reconciliations to see a trend.</div></div>
               <div class="mr-disclaimer">Guide only, not a prediction — Schwab's exact per-position requirement (e.g. 30% vs. 40%) isn't modeled; a sharp market move can shift your real requirement between reconciles.</div>
             </div>
+
+            <div class="mr-sec">
+              <div class="mr-sec-l">MARGIN INTEREST <span style="color:var(--text4)">· cost of carrying a debit balance</span></div>
+              <div id="mrInterestBody"><div class="mr-empty">Log MTD Interest Owed + Margin Rate at your next reconcile, or record a posted charge via + New entry.</div></div>
+            </div>
+            </div><!-- /#mrBody -->
           </div>
 
           <!-- ETF Positions section -->
@@ -4375,6 +4399,14 @@
             <span></span>
             <span class="lbl">Option Requirement <span style="color:var(--text3);font-weight:400">(optional)</span></span>
             <input type="number" id="impReconOptionReq" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
+            <span></span>
+            <!-- v2.33.0 · Margin interest — optional, from Schwab's Balance Details → Margin Details.
+                 Independent both-or-neither pair, separate from Equity/Requirement above. -->
+            <span class="lbl">MTD Interest Owed <span style="color:var(--text3);font-weight:400">(optional)</span></span>
+            <input type="number" id="impReconMtdInt" step="0.01" placeholder="$0.00" oninput="impReconOnInput()">
+            <span></span>
+            <span class="lbl">Margin Rate % <span style="color:var(--text3);font-weight:400">(optional)</span></span>
+            <input type="number" id="impReconMarginRate" step="0.001" placeholder="8.600" oninput="impReconOnInput()">
             <span></span>
           </div>
           <div id="impReconErr" class="imp-recon-err"></div>
@@ -5656,7 +5688,7 @@
 /* ════════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════════ */
-const APP_VERSION = "2.32.0";
+const APP_VERSION = "2.33.0";
 const CLIENT_ID   = "305146523481-1gucm4vggu2pmucqjgae0vhb1deavnqb.apps.googleusercontent.com";
 const SCOPES      = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE  = "forge_data.json";
@@ -8394,6 +8426,32 @@ function taxesRenderAfterTax(year){
     <div class="txs-at-warn" style="margin-top:18px">
       <span class="w-icon">⚠</span>
       <span><strong style="color:var(--text)">Limitations:</strong> Per-bucket tax computation with each bucket clamped at 0. No inter-bucket loss netting (IRS § 1211 carryover rules not applied). For complex loss-mixed years where ST losses should net against LT gains (or vice versa), consult a CPA. NII surtax applied to all realized investment income when toggle is on; actual NII rules look at MAGI − threshold (lesser of). State tax assumes Georgia residency. <strong style="color:var(--text)">Disclaimer:</strong> Estimate only — not tax advice.</span>
+    </div>${taxesMarginInterestNoteHTML(yr)}`;
+}
+
+/* v2.33.0 · Margin interest / investment-interest-expense note. Silent until a real charge is
+   posted (silence-as-signal). Deliberately NOT a deduction calculator — the Form 4952 cap turns
+   on net investment income, and whether qualified divs / LTCG count requires an election that's a
+   CPA decision. Shows the real cost paid + a rough "pool that counts without any election"
+   (non-qual divs + taxable interest) as a gut-check only. */
+function taxesMarginInterestNoteHTML(yr){
+  const s = appData.schwab || {}, f = appData.fidelity || {};
+  const inYr = d => { const dt = dashParseDate(d); return dt && dt.getFullYear() === (yr || new Date().getFullYear()); };
+  const charges = (s.cash && s.cash.marginInterestCharges) || [];
+  const paid = charges.reduce((a,c) => inYr(c.date) ? a + Math.abs(Number(c.amount)||0) : a, 0);
+  if(paid <= 0) return '';
+  let nonQualDivs = 0, interestInc = 0;
+  for(const d of (s.dividends||[]))      if(inYr(d.date)) nonQualDivs += (d.amount||0);
+  for(const d of (s.stockDividends||[])) if(inYr(d.date) && d.divType !== 'qual') nonQualDivs += (d.amount||0);
+  for(const d of (f.dividends||[]))      if(inYr(d.date) && d.divType !== 'qual') nonQualDivs += (d.amount||0);
+  for(const i of (s.interest||[]))       if(inYr(i.date)) interestInc += (i.amount||0);
+  for(const i of (f.interest||[]))       if(inYr(i.date)) interestInc += (i.amount||0);
+  const pool = nonQualDivs + interestInc;
+  const money = n => '$' + Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  return `
+    <div class="txs-at-warn" style="margin-top:12px">
+      <span class="w-icon">📘</span>
+      <span><strong style="color:var(--text)">Margin interest paid (${yr}): ${money(paid)}.</strong> Potentially deductible as <strong style="color:var(--text)">investment interest expense</strong> (Form 4952, Schedule A — only if you itemize), capped at your net investment income for the year. As a rough gut-check, the income that counts toward that cap <em>without any election</em> (non-qualified dividends ${money(nonQualDivs)} + taxable interest ${money(interestInc)}) is about <strong style="color:var(--text)">${money(pool)}</strong> — qualified dividends and long-term gains only count if you elect to tax them as ordinary income, which is a trade-off. <strong style="color:var(--text)">Not tax advice</strong> — this is a reference figure, not a deduction calculation; confirm with your CPA.</span>
     </div>`;
 }
 
@@ -9453,8 +9511,13 @@ function dashKpiTotals(){
   for(const d of (f.dividends||[]))      if(dashIsYTD(d.date)) stkDivsYtd += (d.amount||0);
   for(const i of (s.interest||[]))       if(dashIsYTD(i.date)) intYtd     += (i.amount||0);
   for(const i of (f.interest||[]))       if(dashIsYTD(i.date)) intYtd     += (i.amount||0);
-  // Phase 4a-1: ytdGains (was ytdIncome) — adds realized stock + ETF P&L alongside divs/int/options
-  const ytdGains = etfDivsYtd + stkDivsYtd + intYtd + optPLYtd + stkPLYtd + etfPLYtd;
+  // v2.33.0 · Margin interest paid YTD — posted (real) charges only, amounts stored negative.
+  // A real cost of carrying the debit balance, so it reduces YTD Gains (accrued-but-unposted is
+  // deliberately excluded — that's not a realized cost yet; see mrMarginInterestYtd).
+  const marginIntYtd = (typeof mrMarginInterestYtd === 'function') ? mrMarginInterestYtd() : 0;
+  // Phase 4a-1: ytdGains (was ytdIncome) — adds realized stock + ETF P&L alongside divs/int/options.
+  // v2.33.0 adds + marginIntYtd (already negative) so a real interest cost lowers the headline.
+  const ytdGains = etfDivsYtd + stkDivsYtd + intYtd + optPLYtd + stkPLYtd + etfPLYtd + marginIntYtd;
 
   // MTD Options Premium (Phase 4a-1) — options-only scope; divs + interest DROPPED
   let mtd = 0;
@@ -9472,7 +9535,7 @@ function dashKpiTotals(){
     optOpenMTM, optMarksLive, optMarksTotal,   // v2.5.3 · live MTM accounting
     stkPLYtd, stkLtYtd, stkStYtd, stkSellCount,
     etfPLYtd, etfLtYtd, etfStYtd, etfSellCount,
-    etfDivsYtd, stkDivsYtd, intYtd,
+    etfDivsYtd, stkDivsYtd, intYtd, marginIntYtd,
     ytdGains, mtd,
     totalValue, etfUnreal, stkUnreal, unreal, unrealKnown, etfAnyPriced
   };
@@ -9619,6 +9682,21 @@ function dashRenderKPIs(){
   dashSetT('sEtfDivs',  dashFmtC(k.etfDivsYtd));
   dashSetT('sStkDivs',  dashFmtC(k.stkDivsYtd));
   dashSetT('sInt',      dashFmtC(k.intYtd));
+  // v2.33.0 · Margin Interest YTD tile — headline is posted (real) cost; muted sub-line shows the
+  // latest accrued-but-not-yet-posted snapshot so the two numbers never blur together.
+  {
+    const mv = el('sMarginIntYtd'), ms = el('sMarginIntSub'), mt = el('sMarginIntTile');
+    if(mv && ms && mt){
+      mv.classList.remove('red','muted');
+      mv.textContent = dashFmtC(k.marginIntYtd);
+      mt.classList.toggle('red', k.marginIntYtd < 0);
+      const cash = appData.schwab && appData.schwab.cash;
+      const hist = ((cash && cash.marginHistory) || []).filter(h => h.mtdInterestOwed != null)
+        .sort((a,b) => (a.date||'').localeCompare(b.date||''));
+      const latest = hist.length ? hist[hist.length-1] : null;
+      ms.textContent = latest ? `+${dashFmtC(latest.mtdInterestOwed)} accruing (${latest.date})` : '';
+    }
+  }
   if(typeof mrRender === 'function') mrRender();
 }
 
@@ -9741,6 +9819,82 @@ function mrRender(){
       sparkHost.innerHTML = `<div class="mr-spark">${bars}</div>` + statsHtml;
     }
   }
+
+  // v2.33.0 · Margin Interest subsection — two numbers kept deliberately distinct:
+  //   · MTD accrued  = Schwab's running "Month to Date Interest Owed" (a snapshot you log at
+  //     reconcile; not a realized cost yet — it compounds daily until it posts).
+  //   · YTD posted   = sum of real marginInterestCharges[] (actual cash charges, negative amounts).
+  // Rate shown from the latest snapshot; a rate-change line appears only once two readings differ.
+  const intBody = el('mrInterestBody');
+  if(intBody){
+    const hist2 = ((cash && cash.marginHistory) || []).slice()
+      .filter(h => h.marginRate != null || h.mtdInterestOwed != null)
+      .sort((a,b) => (a.date||'').localeCompare(b.date||''));
+    const charges = (cash && cash.marginInterestCharges) || [];
+    const ytdPosted = mrMarginInterestYtd();
+    const latest = hist2.length ? hist2[hist2.length-1] : null;
+    if(!latest && !charges.length){
+      intBody.innerHTML = '<div class="mr-empty">Log MTD Interest Owed + Margin Rate at your next reconcile, or record a posted charge via + New entry.</div>';
+    } else {
+      const rateTxt = (latest && latest.marginRate != null) ? latest.marginRate.toFixed(3) + '%' : '—';
+      const accruedTxt = (latest && latest.mtdInterestOwed != null) ? dashFmt(latest.mtdInterestOwed) : '—';
+      const accruedDate = (latest && latest.mtdInterestOwed != null) ? ` <span style="color:var(--text4)">(${dashEscape(latest.date)})</span>` : '';
+      let html = `<div class="mr-int-grid">`
+        + `<div class="mr-int-cell"><div class="l">Rate</div><div class="v">${rateTxt}</div></div>`
+        + `<div class="mr-int-cell"><div class="l">MTD accrued</div><div class="v">${accruedTxt}</div></div>`
+        + `<div class="mr-int-cell"><div class="l">YTD posted</div><div class="v" style="color:${ytdPosted<0?'var(--red)':'var(--text)'}">${dashFmt(ytdPosted)}</div></div>`
+        + `</div>`;
+      // Rate-change history — silent unless a rate actually differs from the prior reading.
+      const rateReadings = hist2.filter(h => h.marginRate != null);
+      for(let i=1;i<rateReadings.length;i++){
+        if(Math.abs(rateReadings[i].marginRate - rateReadings[i-1].marginRate) > 0.0001){
+          html += `<div class="mr-stat-row"><span>Rate changed</span><span class="v">${rateReadings[i-1].marginRate.toFixed(3)}% → ${rateReadings[i].marginRate.toFixed(3)}% on ${dashEscape(rateReadings[i].date)}</span></div>`;
+        }
+      }
+      html += `<div class="mr-int-note">Accrued is Schwab's running estimate${accruedDate}, not yet charged. Posted is the real cost once it hits your cash — only that is subtracted from YTD Gains.</div>`;
+      intBody.innerHTML = html;
+    }
+  }
+
+  // v2.33.0 · Collapse state — default collapsed (noise reduction, per request); remembered in
+  // settings. Header carries a one-line cushion summary so it stays glanceable while collapsed.
+  const card = el('mrCard');
+  if(card){
+    const collapsed = mrIsCollapsed();
+    card.classList.toggle('collapsed', collapsed);
+    const sumEl = el('mrHeaderSummary');
+    if(sumEl){
+      if(collapsed && hasCushion){
+        sumEl.textContent = `· ${(cash.lastMarginCushion>=0?'+':'')}${dashFmt(cash.lastMarginCushion)} cushion · as of ${cash.lastMarginDate}`;
+      } else {
+        sumEl.textContent = '· from your logged Balance Details readings';
+      }
+    }
+  }
+}
+
+/* v2.33.0 · YTD posted margin interest = sum of real charges (amounts stored negative) dated in
+   the current year. Credit Interest income is a different array entirely — never netted here. */
+function mrMarginInterestYtd(){
+  const cash = appData.schwab && appData.schwab.cash;
+  const charges = (cash && cash.marginInterestCharges) || [];
+  const yr = new Date().getFullYear();
+  return charges.reduce((s,c) => {
+    const d = dashParseDate(c.date);
+    return (d && d.getFullYear() === yr) ? s + (Number(c.amount)||0) : s;
+  }, 0);
+}
+function mrIsCollapsed(){
+  const st = appData.settings || {};
+  return st.marginRoomCollapsed !== false; // default true (collapsed) when unset
+}
+function mrToggleCollapse(){
+  if(!appData.settings) appData.settings = {};
+  appData.settings.marginRoomCollapsed = !mrIsCollapsed();
+  const card = el('mrCard');
+  if(card) card.classList.toggle('collapsed', appData.settings.marginRoomCollapsed);
+  mrRender();
+  if(typeof autoSave === 'function') autoSave();
 }
 
 /* ── Render helper: Stock/ETF realized YTD tile (Phase 4a-1) ──
@@ -14233,10 +14387,14 @@ const ME_TYPES = {
     {k:'date',label:'Date',type:'date'},
     {k:'shares',label:'Shares',type:'num'},
     {k:'price',label:'Price',type:'num'},
-    {k:'fees',label:'Fees',type:'num'}]}
+    {k:'fees',label:'Fees',type:'num'}]},
+  margint:{label:'Margin Interest Charge',fields:[
+    {k:'date',label:'Date posted',type:'date'},
+    {k:'amount',label:'Amount charged ($)',type:'num',ph:'11.56'},
+    {k:'desc',label:'Description',type:'text',ph:'Margin Interest',col2:true}]}
 };
 const ME_ORDER = {
-  schwab:['buy','sell','sto','optclose','stkdiv','etfdiv','int','xfer'],
+  schwab:['buy','sell','sto','optclose','stkdiv','etfdiv','int','xfer','margint'],
   fidelity:['fbuy','fsell','fdiv','fint','fcash']
 };
 
@@ -14315,6 +14473,7 @@ function meValidate(type, v){
   const n = (k)=>meNum(v[k]);
   if(['stkdiv','etfdiv','fdiv'].includes(type)){ if(!(n('amount')>0)) return 'Dividend amount must be greater than 0.'; }
   if(['int','fint'].includes(type)){ if(!(n('amount')>0)) return 'Interest amount must be greater than 0.'; }
+  if(type==='margint'){ if(!(n('amount')>0)) return 'Charge amount must be greater than 0 (entered positive; recorded as a cost).'; }
   if(type==='fcash'){ if(!isFinite(n('amount'))||n('amount')<0) return 'Cash balance must be 0 or more.'; }
   if(type==='xfer'){ if(!isFinite(n('amount'))||n('amount')===0) return 'Amount must be a non-zero number (negative for a withdrawal).'; }
   if(['buy','fbuy'].includes(type)){ if(!(n('shares')>0)) return 'Shares must be greater than 0.'; if(!(n('cps')>0)) return 'Cost per share must be greater than 0.'; }
@@ -14351,6 +14510,7 @@ function mePreview(){
     case 'etfdiv': line=(v.symbol||'—')+'  ·  non-qual  ·  +$'+meFmt(amt); eff='Writes an ETF dividend (always non-qual); feeds ETF Dividends and the reconciliation cash-in.'+nudge; break;
     case 'int': line='Interest  ·  +$'+meFmt(amt); eff='Writes a credit-interest row; feeds the reconciliation cash-in.'+nudge; break;
     case 'xfer': line=((amt>=0)?'Deposit':'Withdrawal')+'  ·  '+((amt>=0)?'+':'−')+'$'+meFmt(Math.abs(amt)); eff='Writes a cash.adjustments row (source: manual); shifts computed cash in reconciliation.'+nudge; break;
+    case 'margint': line='Margin interest  ·  −$'+meFmt(Math.abs(amt)); eff='Records a posted margin-interest charge (a real cost). Lowers YTD Gains and shows in the Margin Interest tile.'+nudge; break;
     case 'sto': line=((v.contract||'—').trim())+'  ·  STO ×'+(v.contracts||'?')+'  ·  '+((amt>=0)?'+':'−')+'$'+meFmt(Math.abs(amt)); eff='Opens an option leg (status: open); premium flows into reconciliation.'+nudge; break;
     case 'optclose': { const legEl=el('me_f_leg'); const legTxt=legEl&&legEl.selectedOptions&&legEl.selectedOptions[0]?legEl.selectedOptions[0].textContent:'—'; line=legTxt+'  ·  '+(v.closeType||'BTC')+'  ·  '+((amt>=0)?'+':'−')+'$'+meFmt(Math.abs(amt)); eff='Closes the chosen open leg and books realized P/L.'+nudge; break; }
     case 'buy': line=(v.symbol||'—')+'  ·  buy '+(v.shares||'0')+' sh @ $'+meFmt(meNum(v.cps)); eff='Adds a lot; cash out flows into reconciliation.'+nudge; break;
@@ -14419,6 +14579,14 @@ function meCommit(){
         if(!Array.isArray(s.cash.adjustments)) s.cash.adjustments=[];
         s.cash.adjustments.push({ id:'adj_'+(s.cash.adjustments.length+1).toString().padStart(6,'0'), date:ymd, amount:impRound2(amount), description:(v.desc||'').trim()||'Manual cash transfer', source:'manual', addedAt:new Date().toISOString() });
         desc='cash '+(amount>=0?'+':'−')+'$'+meFmt(Math.abs(amount)); cashNudge=true; break;
+      case 'margint':
+        // v2.33.0 · Posted margin interest — stored NEGATIVE (an expense/outflow). Entered as a
+        // positive dollar amount for convenience; sign-flipped here. Its own array, never mixed
+        // with Credit Interest income. Subtracted from YTD Gains via mrMarginInterestYtd().
+        if(!s.cash) s.cash={seed:0,seedDate:null};
+        if(!Array.isArray(s.cash.marginInterestCharges)) s.cash.marginInterestCharges=[];
+        s.cash.marginInterestCharges.push({ id:impGenId('mint'), date:mdy, amount:-Math.abs(impRound2(amount)), description:(v.desc||'').trim()||'Margin Interest', source:'manual' });
+        desc='margin interest −$'+meFmt(Math.abs(amount)); cashNudge=true; break;
       case 'sto': {
         if(!s.optionTrades) s.optionTrades=[];
         const full=String(v.contract).trim().replace(/\s+/g,' ');
@@ -18838,10 +19006,13 @@ function impReconRender(cat, totalNew){
     el('impReconErr').textContent = '';
     el('impReconResults').classList.add('hidden');
     el('impReconExplain').classList.add('hidden');
-    // v2.31.1 · blank every time — typed fresh from Schwab's page, same as the modal's version.
+    // v2.31.1 / v2.33.0 · blank every time — typed fresh from Schwab's page.
     const megEl = el('impReconMarginEquity'), oqEl = el('impReconOptionReq');
+    const miEl = el('impReconMtdInt'), mrEl = el('impReconMarginRate');
     if(megEl) megEl.value = '';
     if(oqEl) oqEl.value = '';
+    if(miEl) miEl.value = '';
+    if(mrEl) mrEl.value = '';
   }
   card.classList.remove('hidden');
   impReconUpdateRunBtn();
@@ -18900,6 +19071,22 @@ function impReconRun(){
     }
   }
 
+  // v2.33.0 · MTD Interest Owed + Margin Rate — a second independent both-or-neither pair.
+  const miStr = (el('impReconMtdInt').value || '').trim();
+  const mrStr = (el('impReconMarginRate').value || '').trim();
+  let mtdInterestOwed = null, marginRate = null;
+  if(miStr !== '' || mrStr !== ''){
+    if(miStr === '' || mrStr === ''){
+      errSlot.textContent = 'Enter both MTD Interest Owed and Margin Rate, or leave both blank.';
+      return;
+    }
+    mtdInterestOwed = Number(miStr); marginRate = Number(mrStr);
+    if(!isFinite(mtdInterestOwed) || !isFinite(marginRate)){
+      errSlot.textContent = 'MTD Interest Owed and Margin Rate must be numbers.';
+      return;
+    }
+  }
+
   // Pre-import: walk current committed state
   const preResult  = runReconciliation(cash, dateStr);
   if(!preResult.ok){ errSlot.textContent = preResult.error || 'Pre-import reconciliation failed'; return; }
@@ -18912,6 +19099,8 @@ function impReconRun(){
   _impReconState.postResult = postResult;
   _impReconState.marginEquity = marginEquity;
   _impReconState.optionReq = optionReq;
+  _impReconState.mtdInterestOwed = mtdInterestOwed;
+  _impReconState.marginRate = marginRate;
   impReconRenderResults();
   impReconUpdateConfirmBtn();
 }
@@ -19104,23 +19293,31 @@ function impCommit() {
         if(typeof reconUpdateSettingsLastSummary === 'function') reconUpdateSettingsLastSummary();
       }
     }
-    // v2.31.1 · Margin Cushion snapshot — written whenever both fields were filled, regardless
-    // of cash-drift cleanliness: it's Schwab's own reported number, not derived from the drift
-    // walk, so there's no reason to withhold it just because cash didn't reconcile perfectly.
-    if(_impReconState && _impReconState.marginEquity != null && _impReconState.optionReq != null){
+    // v2.31.1 / v2.33.0 · Balance Details snapshot — written whenever EITHER optional pair was
+    // filled (cushion: equity+requirement · interest: MTD owed+rate), regardless of cash-drift
+    // cleanliness: these are Schwab's own reported numbers, not derived from the drift walk. Both
+    // pairs land in the same marginHistory entry for the reconcile date.
+    const hasCushionPair  = _impReconState && _impReconState.marginEquity != null && _impReconState.optionReq != null;
+    const hasInterestPair = _impReconState && _impReconState.mtdInterestOwed != null && _impReconState.marginRate != null;
+    if(hasCushionPair || hasInterestPair){
       const cash2 = appData.schwab.cash || (appData.schwab.cash = {});
       if(!Array.isArray(cash2.marginHistory)) cash2.marginHistory = [];
-      const cushion = impRound2(_impReconState.marginEquity - _impReconState.optionReq);
-      cash2.marginHistory.push({
-        date: _impReconState.snapshotDate,
-        marginEquity: impRound2(_impReconState.marginEquity),
-        optionRequirement: impRound2(_impReconState.optionReq),
-        cushion
-      });
-      cash2.lastMarginEquity = impRound2(_impReconState.marginEquity);
-      cash2.lastOptionRequirement = impRound2(_impReconState.optionReq);
-      cash2.lastMarginCushion = cushion;
-      cash2.lastMarginDate = _impReconState.snapshotDate;
+      const entry = { date: _impReconState.snapshotDate };
+      if(hasCushionPair){
+        const cushion = impRound2(_impReconState.marginEquity - _impReconState.optionReq);
+        entry.marginEquity = impRound2(_impReconState.marginEquity);
+        entry.optionRequirement = impRound2(_impReconState.optionReq);
+        entry.cushion = cushion;
+        cash2.lastMarginEquity = entry.marginEquity;
+        cash2.lastOptionRequirement = entry.optionRequirement;
+        cash2.lastMarginCushion = cushion;
+        cash2.lastMarginDate = _impReconState.snapshotDate;
+      }
+      if(hasInterestPair){
+        entry.mtdInterestOwed = impRound2(_impReconState.mtdInterestOwed);
+        entry.marginRate = _impReconState.marginRate;
+      }
+      cash2.marginHistory.push(entry);
     }
   }
 
@@ -19132,7 +19329,7 @@ function impCommit() {
   renderAll();
 
   // v1.9.7 — toast variants reflect reconciliation outcome
-  const marginLogged = broker === 'schwab' && _impReconState && _impReconState.marginEquity != null;
+  const marginLogged = broker === 'schwab' && _impReconState && (_impReconState.marginEquity != null || _impReconState.mtdInterestOwed != null);
   const marginSuffix = marginLogged ? ' · margin cushion logged' : '';
   let msg;
   if(broker === 'schwab' && autoReconciled){
@@ -19401,8 +19598,11 @@ function impResetUIBelowDZ() {
     el('impReconResults').classList.add('hidden');
     el('impReconExplain').classList.add('hidden');
     const megEl = el('impReconMarginEquity'), oqEl = el('impReconOptionReq');
+    const miEl = el('impReconMtdInt'), mrEl = el('impReconMarginRate');
     if(megEl) megEl.value = '';
     if(oqEl) oqEl.value = '';
+    if(miEl) miEl.value = '';
+    if(mrEl) mrEl.value = '';
     const btn = el('impConfirmBtn');
     if(btn) btn.classList.remove('tint-green','tint-amber','tint-red');
   }
