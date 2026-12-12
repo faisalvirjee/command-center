@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- The Forge v3.1.1 | Command Center Suite | v3.1.1 = Original cost on Harvested/closed ETF rows. Adds an "Original cost" cell (etfsRenderClosed) between Proceeds and Tax loss, surfacing the position-level cost the "did I win" verdict already nets against (divs + proceeds − orig cost) — mirrors the active coverage card's "Cost Basis" labeled stat. Value from etfsClosedAgg.origCost (already computed; display-only, no math change). Grid grew 4→5 cols (2-col breakpoint moved 560→680px for the extra cell); cost value muted (--text2). Placed per Faisal (its own cell). node --check clean on all 3 inline <script> blocks. 3-place bump → 3.1.1. -->
 <!-- The Forge v3.1.0 | Command Center Suite | v3.1.0 = Harvest Planner "what's counted" breakdown. Adds a collapsible (default-expanded) "Realized so far this year — what's counted" card directly under the "Your realized capital gains this year: $X ST · $Y LT" baseline line in Taxes → Tax-Loss Harvest, so that line is traceable to the positions behind it. taxesRealizedItems(yr) itemizes every realized position for the year grouped ST/LT — stocks, YieldMax ETFs (ROC-adjusted), fidelity per position; options grouped by underlying (all option P&L is ST per IRS). Built to MIRROR computeYearRealized branch-for-branch (same sources, same MIXED lot split, same YieldMax exclusion) so the subtotals tie to the banner to the cent: Σ ST items = stockST + optsST, Σ LT items = stockLT. Header totals shown rounded (match the banner); rows + group subtotals shown in cents so the rounding is visible. Reuses the same realized data as the Realized Gains tab, so anything sold lands here automatically (incl. the v2.5 CONY/ULTY ETF harvests, which populate the LT group). Collapse state persists in appData.settings.txsBreakdownCollapsed. Pure/read-only — no data or calc changes; placed per Faisal (under the banner, expanded by default). Build-time headless test: breakdown ST/LT totals tie to computeYearRealized stG/ltG to the cent on the live data; CONY −$1,138.53 + ULTY −$1,304.32 appear in the LT group summing to the −$2,443 LT baseline; options grouped by underlying tie to optsST. node --check clean on all 3 inline <script> blocks. 3-place bump → 3.1.0. -->
 <!-- The Forge v3.0.1 | Command Center Suite | v3.0.1 = ETF tab pill ordering — held funds first, closed/sold pills pushed to the right (etfsRenderPills, display-only stable partition on a copy; appData.schwab.etfs storage order untouched). Cosmetic only; no data/logic change. 3-place bump → 3.0.1. -->
 <!-- The Forge v3.0.0 | Command Center Suite | v3.0.0 = Unified ETF-sell path (ROC-adjusted realized G/L) + Harvested/closed section. (Version: Faisal chose a clean v3.0.0 major to avoid confusion — it sorts cleanly above the prior v2.33.1 and doesn't reuse the old v2.5.x line. The build spec called this v2.34.0; same scope, relabeled as the v3 baseline.) CONTEXT: YieldMax income ETFs (TSLY/ULTY/AMDY/CONY) live in schwab.etfs[], built as a buy-and-hold income engine (coverage %, breakeven, NAV-drag) with NO sell path and no realized-G/L concept. Faisal sold CONY + ULTY for tax-loss harvesting; on CSV import the Sell rows fell through to Stock Sells, found no stock lots (these live in etfs[], not stocks[]), and flagged a phantom oversell — committing would have booked ~$947 of proceeds with ZERO basis (phantom gain instead of a real harvest loss). He cancelled. THIS BUILD adds a real sell/realized path. (1) DUAL-BASIS MODEL — a closed YieldMax position has TWO both-correct headline numbers using DIFFERENT bases on purpose, ROC never double-counted: lifetime net ('did I win') = lifetimeDivs + proceeds − ORIGINAL cost (the honest multi-year verdict; ROC sits inside lifetimeDivs); realized capital loss (taxes) = proceeds − ROC-ADJUSTED basis (matches Schwab 1099-B). Same ROC dollars, two lanes. Engine: impEtfAdjustedBasis (reuses the harvest engine's exact formula — _schwabAdjustedCost else totalCost−_rocCumulative), impEtfLifetimeDivs (seedDivs + Σ dividends[], = dashEtfCoverage's 'Divs Received', computed directly so it survives shares→0), impEtfSellCompute (FIFO for lot-consumption + holding-period ONLY; realizedGL on ROC-adj basis; verdictNet + recoveredPct stored separately), impBuildEtfSellRecord (mirrors the stock-sell shape so every reader works; costBasis=ROC-adj; + ETF audit fields rocAdjustedBasis/originalCostAtSale/lifetimeDivsAtClose/recoveredPct/verdictNet/isFull), impCommitEtfSell (FIFO-consume, write etfs[].sells[], full sale→shares/totalCost/ROC zeroed + lots emptied + closed flagged; partial→pro-rated blended-ROC approximation, caveat in code). (2) IMPORTER ROUTING — impCategorizeSchwab builds a DYNAMIC etfs[] symbol set (not the hardcoded IMP_ETF_SYMS 4-list) and routes matched Sell rows to a new cats.etfSells bucket + commit path (impCommitSchwab), removing the phantom oversell. New 'ETF Sells' preview section (impRenderPreview/impRenderSection/impRenderRow 'etfSell' kind shows ROC-adj basis + realized tax loss + lifetime verdict + recovered%). (3) RECONCILIATION — proceeds tie out: new committed etfs[].sells step in runReconciliation (2b, proceeds IN net of fees, kind 'etfSell') + pre-commit POST-IMPORT preview in _reconWalkExtraRows ('pendingImport-etfSell'); ETF buys are pre-seed so only the SALE is a new in-window cash event. (4) READ-SITE INTEGRATIONS — dashKpiTotals etfPLYtd loop REPOINTED from s.stocks(YieldMax→never matched) to s.etfs[].sells, lighting up the dormant 'ETF P&L YTD' tile + feeding ytdGains; computeYearRealized adds an etfs[].sells loop → stockLT/stockST (all LT here); taxesLotRows includes ETF sell rows (Realized Gains table + tiles); Tax-Loss Harvest planner drops sold ETFs automatically (exitComputeAll already filters shares>0 — verified). (5) ETF TAB — held cards unchanged; new 'Harvested / closed' section pinned to the bottom, COLLAPSED by default (appData.settings.etfsClosedCollapsed, same pattern as Margin Room), header one-liner 'N funds · lifetime net ±X · tax loss −Y · recovered Z%', one verdict-first row per closed fund (lifetime-net 20px headline red/green · lifetime divs green · proceeds neutral · tax loss in accent/blue never red — a harvest loss is an asset) + dual-basis footnote; all forward-looking machinery omitted from closed rows; new 'Realized YTD' cell in the summary strip (grid 6→7 cols); 'sold' pill marker on closed ETFs; closed-aware body message. (6) TRANSACTIONS — etfs[].sells flattened as ledger rows (trnFlattenSchwab, reuse 'stocks' cat), deletable via a new 'etfSell' case that REVERSES the position (trnReverseEtfSell restores shares/totalCost/ROC fields/lots + re-opens, since a full sale mutated the position record itself — stricter than a stock-sell bare splice). (7) WASH-SALE — computeWashSales now indexes ETF buy lots + runs etfs[].sells through the loss processor; CONY/ULTY distributions were Cash (no DRIP) + only 2024-25 seed lots → $0 disallowed, confirmed clean (engine still evaluates). BUILD-TIME DEEP-TEST vs forge_data_2026-12-11.json + the real CSV reproduced to the cent: CONY 20@$10.16 → proceeds $203.20, verdict −$799.04, tax −$1,138.53, recovered 67.5%; ULTY 40@$18.61 −$0.02 → proceeds $744.38, verdict +$249.59 (lifetime WIN, >100% recovered) AND tax −$1,304.32 harvestable (the dual-story case); importer routed both to the ETF bucket (no oversell); post-import reconciliation drift ties to $0.00; harvest planner excludes both post-close; wash clean $0. node --check passes on all 3 inline <script> blocks. 3-place version bump → 3.0.0: APP_VERSION, lock-screen literal, this banner. -->
@@ -2479,7 +2480,7 @@
     .etfs-closed-row .rhead .rec{margin-left:auto;font-size:10.5px;font-family:var(--mono);
       padding:2px 8px;border-radius:20px;border:1px solid var(--border2);color:var(--text2)}
     .etfs-closed-row .rec.house{color:var(--green);border-color:rgba(74,222,128,.35)}
-    .etfs-cg{display:grid;grid-template-columns:repeat(4,1fr);gap:0}
+    .etfs-cg{display:grid;grid-template-columns:repeat(5,1fr);gap:0}
     .etfs-cg .c{display:flex;flex-direction:column;gap:2px;padding:0 14px;
       border-right:1px solid var(--border)}
     .etfs-cg .c:first-child{padding-left:0} .etfs-cg .c:last-child{border-right:none}
@@ -2488,10 +2489,10 @@
     .etfs-cg .c .v{font-size:13px;font-weight:600;font-family:var(--mono);color:var(--text);line-height:1.2}
     .etfs-cg .c .s{font-size:9px;color:var(--text3);font-family:var(--mono);line-height:1.2}
     .etfs-cg .c.hero .v{font-size:20px} .etfs-cg .c.hero .v.neg{color:var(--red)} .etfs-cg .c.hero .v.pos{color:var(--green)}
-    .etfs-cg .c .v.green{color:var(--green)} .etfs-cg .c .v.acc{color:var(--acc)}
+    .etfs-cg .c .v.green{color:var(--green)} .etfs-cg .c .v.acc{color:var(--acc)} .etfs-cg .c .v.cost{color:var(--text2)}
     .etfs-closed-foot{font-size:10px;color:var(--text3);font-family:var(--mono);line-height:1.45;
       padding:10px 16px 12px;border-top:1px solid var(--border)}
-    @media (max-width:560px){ .etfs-cg{grid-template-columns:repeat(2,1fr);row-gap:11px}
+    @media (max-width:680px){ .etfs-cg{grid-template-columns:repeat(2,1fr);row-gap:11px}
       .etfs-cg .c{border-right:none} .etfs-cg .c:nth-child(odd){border-right:1px solid var(--border)} }
     .etfs-pill.sold{opacity:.72} .etfs-pill .pct.sold{color:var(--text3);font-style:italic}
 
@@ -3225,7 +3226,7 @@
     <div class="lc-icon-brand"></div>
     <div class="lc-title">The Forge</div>
     <div class="lc-sub">Capital Forged. Premium Collected.</div>
-    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v3.1.0</div>
+    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v3.1.1</div>
     <div id="loginMode">
       <div class="pw-wrap">
         <input type="password" id="pwInp" class="pw-inp" placeholder="Password"
@@ -5756,7 +5757,7 @@
 /* ════════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════════ */
-const APP_VERSION = "3.1.0";
+const APP_VERSION = "3.1.1";
 const CLIENT_ID   = "305146523481-1gucm4vggu2pmucqjgae0vhb1deavnqb.apps.googleusercontent.com";
 const SCOPES      = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE  = "forge_data.json";
@@ -11891,6 +11892,11 @@ function etfsRenderClosed(){
             <div class="l">Proceeds</div>
             <div class="v">${f2(a.proceeds)}</div>
             <div class="s">net of fees</div>
+          </div>
+          <div class="c">
+            <div class="l">Original cost</div>
+            <div class="v cost">${f2(a.origCost)}</div>
+            <div class="s">what I put in</div>
           </div>
           <div class="c">
             <div class="l">Tax ${taxIsLoss?'loss':'G/L'} · harvested</div>
