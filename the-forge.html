@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- The Forge v3.1.0 | Command Center Suite | v3.1.0 = Harvest Planner "what's counted" breakdown. Adds a collapsible (default-expanded) "Realized so far this year — what's counted" card directly under the "Your realized capital gains this year: $X ST · $Y LT" baseline line in Taxes → Tax-Loss Harvest, so that line is traceable to the positions behind it. taxesRealizedItems(yr) itemizes every realized position for the year grouped ST/LT — stocks, YieldMax ETFs (ROC-adjusted), fidelity per position; options grouped by underlying (all option P&L is ST per IRS). Built to MIRROR computeYearRealized branch-for-branch (same sources, same MIXED lot split, same YieldMax exclusion) so the subtotals tie to the banner to the cent: Σ ST items = stockST + optsST, Σ LT items = stockLT. Header totals shown rounded (match the banner); rows + group subtotals shown in cents so the rounding is visible. Reuses the same realized data as the Realized Gains tab, so anything sold lands here automatically (incl. the v2.5 CONY/ULTY ETF harvests, which populate the LT group). Collapse state persists in appData.settings.txsBreakdownCollapsed. Pure/read-only — no data or calc changes; placed per Faisal (under the banner, expanded by default). Build-time headless test: breakdown ST/LT totals tie to computeYearRealized stG/ltG to the cent on the live data; CONY −$1,138.53 + ULTY −$1,304.32 appear in the LT group summing to the −$2,443 LT baseline; options grouped by underlying tie to optsST. node --check clean on all 3 inline <script> blocks. 3-place bump → 3.1.0. -->
+<!-- The Forge v3.0.1 | Command Center Suite | v3.0.1 = ETF tab pill ordering — held funds first, closed/sold pills pushed to the right (etfsRenderPills, display-only stable partition on a copy; appData.schwab.etfs storage order untouched). Cosmetic only; no data/logic change. 3-place bump → 3.0.1. -->
 <!-- The Forge v3.0.0 | Command Center Suite | v3.0.0 = Unified ETF-sell path (ROC-adjusted realized G/L) + Harvested/closed section. (Version: Faisal chose a clean v3.0.0 major to avoid confusion — it sorts cleanly above the prior v2.33.1 and doesn't reuse the old v2.5.x line. The build spec called this v2.34.0; same scope, relabeled as the v3 baseline.) CONTEXT: YieldMax income ETFs (TSLY/ULTY/AMDY/CONY) live in schwab.etfs[], built as a buy-and-hold income engine (coverage %, breakeven, NAV-drag) with NO sell path and no realized-G/L concept. Faisal sold CONY + ULTY for tax-loss harvesting; on CSV import the Sell rows fell through to Stock Sells, found no stock lots (these live in etfs[], not stocks[]), and flagged a phantom oversell — committing would have booked ~$947 of proceeds with ZERO basis (phantom gain instead of a real harvest loss). He cancelled. THIS BUILD adds a real sell/realized path. (1) DUAL-BASIS MODEL — a closed YieldMax position has TWO both-correct headline numbers using DIFFERENT bases on purpose, ROC never double-counted: lifetime net ('did I win') = lifetimeDivs + proceeds − ORIGINAL cost (the honest multi-year verdict; ROC sits inside lifetimeDivs); realized capital loss (taxes) = proceeds − ROC-ADJUSTED basis (matches Schwab 1099-B). Same ROC dollars, two lanes. Engine: impEtfAdjustedBasis (reuses the harvest engine's exact formula — _schwabAdjustedCost else totalCost−_rocCumulative), impEtfLifetimeDivs (seedDivs + Σ dividends[], = dashEtfCoverage's 'Divs Received', computed directly so it survives shares→0), impEtfSellCompute (FIFO for lot-consumption + holding-period ONLY; realizedGL on ROC-adj basis; verdictNet + recoveredPct stored separately), impBuildEtfSellRecord (mirrors the stock-sell shape so every reader works; costBasis=ROC-adj; + ETF audit fields rocAdjustedBasis/originalCostAtSale/lifetimeDivsAtClose/recoveredPct/verdictNet/isFull), impCommitEtfSell (FIFO-consume, write etfs[].sells[], full sale→shares/totalCost/ROC zeroed + lots emptied + closed flagged; partial→pro-rated blended-ROC approximation, caveat in code). (2) IMPORTER ROUTING — impCategorizeSchwab builds a DYNAMIC etfs[] symbol set (not the hardcoded IMP_ETF_SYMS 4-list) and routes matched Sell rows to a new cats.etfSells bucket + commit path (impCommitSchwab), removing the phantom oversell. New 'ETF Sells' preview section (impRenderPreview/impRenderSection/impRenderRow 'etfSell' kind shows ROC-adj basis + realized tax loss + lifetime verdict + recovered%). (3) RECONCILIATION — proceeds tie out: new committed etfs[].sells step in runReconciliation (2b, proceeds IN net of fees, kind 'etfSell') + pre-commit POST-IMPORT preview in _reconWalkExtraRows ('pendingImport-etfSell'); ETF buys are pre-seed so only the SALE is a new in-window cash event. (4) READ-SITE INTEGRATIONS — dashKpiTotals etfPLYtd loop REPOINTED from s.stocks(YieldMax→never matched) to s.etfs[].sells, lighting up the dormant 'ETF P&L YTD' tile + feeding ytdGains; computeYearRealized adds an etfs[].sells loop → stockLT/stockST (all LT here); taxesLotRows includes ETF sell rows (Realized Gains table + tiles); Tax-Loss Harvest planner drops sold ETFs automatically (exitComputeAll already filters shares>0 — verified). (5) ETF TAB — held cards unchanged; new 'Harvested / closed' section pinned to the bottom, COLLAPSED by default (appData.settings.etfsClosedCollapsed, same pattern as Margin Room), header one-liner 'N funds · lifetime net ±X · tax loss −Y · recovered Z%', one verdict-first row per closed fund (lifetime-net 20px headline red/green · lifetime divs green · proceeds neutral · tax loss in accent/blue never red — a harvest loss is an asset) + dual-basis footnote; all forward-looking machinery omitted from closed rows; new 'Realized YTD' cell in the summary strip (grid 6→7 cols); 'sold' pill marker on closed ETFs; closed-aware body message. (6) TRANSACTIONS — etfs[].sells flattened as ledger rows (trnFlattenSchwab, reuse 'stocks' cat), deletable via a new 'etfSell' case that REVERSES the position (trnReverseEtfSell restores shares/totalCost/ROC fields/lots + re-opens, since a full sale mutated the position record itself — stricter than a stock-sell bare splice). (7) WASH-SALE — computeWashSales now indexes ETF buy lots + runs etfs[].sells through the loss processor; CONY/ULTY distributions were Cash (no DRIP) + only 2024-25 seed lots → $0 disallowed, confirmed clean (engine still evaluates). BUILD-TIME DEEP-TEST vs forge_data_2026-12-11.json + the real CSV reproduced to the cent: CONY 20@$10.16 → proceeds $203.20, verdict −$799.04, tax −$1,138.53, recovered 67.5%; ULTY 40@$18.61 −$0.02 → proceeds $744.38, verdict +$249.59 (lifetime WIN, >100% recovered) AND tax −$1,304.32 harvestable (the dual-story case); importer routed both to the ETF bucket (no oversell); post-import reconciliation drift ties to $0.00; harvest planner excludes both post-close; wash clean $0. node --check passes on all 3 inline <script> blocks. 3-place version bump → 3.0.0: APP_VERSION, lock-screen literal, this banner. -->
 <!-- The Forge v2.33.1 | Command Center Suite | v2.33.1 = Two reconcile-UX refinements Faisal asked for after live-testing v2.33.0. (1) PREVIEW-BEFORE-COMMIT SOFT GUARD — he hit Confirm before Run Preview and it committed; the old code silently auto-ran the preview and committed in the same click, so he never SAW the drift/margin numbers before they were locked in (the real blind spot — not a skipped calc). Now: a current preview = _impReconState.postResult present, and impReconOnInput() already nulls that the instant any reconcile field changes, so 'edited a value after previewing' counts as stale too. On Confirm with cash entered but no current preview, impCommit() runs the preview, toasts 'review then Confirm again', and RETURNS without committing — a second Confirm (now that postResult is current) commits. Soft by choice (his call): one extra click only when the mistake is about to happen, zero friction when he did preview. The separate no-cash-at-all path keeps its existing hard confirm() to import without reconciling (deliberate escape). (2) FIELD ORDER now mirrors his Schwab Balance Details scan path — left column top→bottom (Live cash, then Option Requirement), then right column top→bottom (MTD Interest Owed, Margin Equity, Margin Rate), with Snapshot date moved last (auto-filled, not copied from Schwab). The two optional both-or-neither pairs are interleaved as a result, which is fine — pair validation is order-independent; this is purely copy-paste-tab-down convenience. node --check passes (3 blocks); guard decision table headless-tested (cash-no-preview→stop, previewed-then-edited→stop, current-preview→commit, no-cash→skip dialog, second-confirm→commit) with the modeled condition verified verbatim against source; all 6 reconcile field ids confirmed intact/unique after the reorder. APP_VERSION 2.33.0 → 2.33.1 + lock-screen literal. -->
 <!-- The Forge v2.33.0 | Command Center Suite | v2.33.0 = Margin interest tracking + collapsible Margin Room (Faisal now carries a real debit balance; Schwab started charging interest). FIVE parts. (1) TWO-TRACK MODEL — the key insight from his two screenshots: Cash & Cash Investments (-$48,371.07) and Balance Subject to Interest ($48,382.63) differ by exactly the Month-to-Date Interest Owed ($11.56) because interest compounds daily before it posts. So two distinct numbers: ACCRUED (Schwab's running MTD estimate, not yet a realized cost) and POSTED (the real charge once it hits cash). (2) ACCRUAL SNAPSHOT — MTD Interest Owed + Margin Rate added as a second independent both-or-neither optional pair in the IMPORT reconcile card (#impReconMtdInt/#impReconMarginRate, impReconRun validation, stored into the same marginHistory[] entry as the cushion pair via impCommit; both pairs now coexist per entry, written if either is present). Gives a margin-rate-change history for free. (3) POSTED CHARGES — new schwab.cash.marginInterestCharges[] array, amounts stored NEGATIVE (an expense), kept entirely separate from Credit Interest income (different tax treatment, never netted). Entered via a new manual-entry type 'Margin Interest Charge' (Schwab; positive input, sign-flipped on commit). CSV import-matching deferred — don't know Schwab's exact action label until a real charge posts, same discipline as Special Qual Div. (4) YTD GAINS now subtracts POSTED margin interest only (mrMarginInterestYtd, current-year, already-negative) — accrued is deliberately excluded (not realized yet); sub-label updated to 'div + opt + int + stk + etf − margin int'. New Dashboard tile 'Margin Int YTD' (stats strip grown 8→9 cols): headline = posted cost (red when negative), muted sub-line = latest accrued-not-yet-posted snapshot + date, so the two never blur. New 'Margin Interest' subsection in the Margin Room card: Rate / MTD accrued / YTD posted + a rate-change line that stays silent until a rate actually differs between readings. (5) COLLAPSIBLE MARGIN ROOM (his request — dashboard got noisy) — #mrCard.collapsed via appData.settings.marginRoomCollapsed, DEFAULT collapsed (true when unset), chevron toggle (mrToggleCollapse persists via autoSave); header keeps a one-line cushion summary while collapsed so it's still glanceable. (6) TAXES tab — Form 4952 investment-interest-expense note appended to After-Tax Estimate (taxesMarginInterestNoteHTML), SILENT until a real charge is posted; shows the paid amount + a rough 'income pool that counts without an election' (non-qual divs + taxable interest) as a gut-check, explicitly NOT a deduction calculator and marked not-tax-advice — qualified-div/LTCG election is CPA territory. SCOPE NOTE: interest fields added to the import reconcile flow (Faisal's actual path) but NOT the standalone Cash Reconciliation modal — both share marginHistory[] so no data split. node --check passes (3 blocks); headless-tested YTD math, current-year filtering, collapse default/toggle/persist against the app's real dashParseDate. APP_VERSION 2.32.0 → 2.33.0 + lock-screen literal. -->
@@ -3223,7 +3225,7 @@
     <div class="lc-icon-brand"></div>
     <div class="lc-title">The Forge</div>
     <div class="lc-sub">Capital Forged. Premium Collected.</div>
-    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v3.0.0</div>
+    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v3.1.0</div>
     <div id="loginMode">
       <div class="pw-wrap">
         <input type="password" id="pwInp" class="pw-inp" placeholder="Password"
@@ -4315,6 +4317,29 @@
                 <style>
                   #txs-harvest .txs-hv-baseline{font-size:12px;color:var(--text2);line-height:1.6;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:14px}
                   #txs-harvest .txs-hv-baseline b{color:var(--text)}
+                  /* v3.1.0 · realized breakdown — "what's counted" */
+                  #txs-harvest .txs-rb{background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:14px;box-shadow:0 0 0 1px rgba(245,158,11,.15)}
+                  #txs-harvest .txs-rb-hdr{display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer;user-select:none}
+                  #txs-harvest .txs-rb-hdr .chev{font-size:11px;color:var(--text3);transition:transform .15s}
+                  #txs-harvest .txs-rb:not(.collapsed) .txs-rb-hdr .chev{transform:rotate(90deg)}
+                  #txs-harvest .txs-rb-hdr .t{font-size:11px;font-weight:700;color:var(--gold);letter-spacing:.6px;text-transform:uppercase}
+                  #txs-harvest .txs-rb-hdr .tot{margin-left:auto;font-size:11.5px;font-family:var(--mono);color:var(--text2)}
+                  #txs-harvest .txs-rb-hdr .tot .pos{color:var(--green)} #txs-harvest .txs-rb-hdr .tot .neg{color:var(--red)}
+                  #txs-harvest .txs-rb-body{border-top:1px solid var(--border)}
+                  #txs-harvest .txs-rb.collapsed .txs-rb-body{display:none}
+                  #txs-harvest .txs-rb-gh{display:flex;align-items:baseline;gap:10px;padding:9px 14px 6px;border-bottom:1px solid var(--border)}
+                  #txs-harvest .txs-rb-gh .gl{font-size:9.5px;font-family:var(--mono);letter-spacing:1px;color:var(--text3);text-transform:uppercase}
+                  #txs-harvest .txs-rb-gh .gnet{margin-left:auto;font-size:11.5px;font-family:var(--mono);font-weight:600}
+                  #txs-harvest .txs-rb-gh .gnet.pos{color:var(--green)} #txs-harvest .txs-rb-gh .gnet.neg{color:var(--red)}
+                  #txs-harvest .txs-rb-irow{display:flex;align-items:center;gap:10px;padding:7px 14px 7px 26px;border-bottom:1px solid var(--border);font-family:var(--mono);font-size:12px}
+                  #txs-harvest .txs-rb-irow:last-of-type{border-bottom:none}
+                  #txs-harvest .txs-rb-irow .isym{font-weight:600;color:var(--text);min-width:52px}
+                  #txs-harvest .txs-rb-irow .imeta{color:var(--text3);font-size:10.5px}
+                  #txs-harvest .txs-rb-irow.empty .imeta{padding-left:0;font-style:italic;color:var(--text4)}
+                  #txs-harvest .txs-rb-irow .iamt{margin-left:auto;font-weight:600}
+                  #txs-harvest .txs-rb-irow .iamt.pos{color:var(--green)} #txs-harvest .txs-rb-irow .iamt.neg{color:var(--red)}
+                  #txs-harvest .txs-rb-foot{font-size:10px;color:var(--text3);font-family:var(--mono);line-height:1.5;padding:10px 14px 12px}
+                  #txs-harvest .txs-rb-foot b{color:var(--text2)}
                   #txs-harvest .txs-hv-cands{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
                   #txs-harvest .txs-hv-row{display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--card2);border:1px solid var(--border);border-radius:8px;cursor:pointer;font-family:var(--mono);font-size:12px}
                   #txs-harvest .txs-hv-row.wash{border-color:rgba(229,103,94,.4)}
@@ -5731,7 +5756,7 @@
 /* ════════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════════ */
-const APP_VERSION = "3.0.0";
+const APP_VERSION = "3.1.0";
 const CLIENT_ID   = "305146523481-1gucm4vggu2pmucqjgae0vhb1deavnqb.apps.googleusercontent.com";
 const SCOPES      = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE  = "forge_data.json";
@@ -7170,6 +7195,125 @@ function taxesLotRows(year){
   return rows;
 }
 
+/* ════════════════════════════════════════════════════════════
+   v3.1.0 · REALIZED BREAKDOWN — "what's counted" in the Harvest
+   Planner baseline. Itemizes every realized position for the year,
+   grouped ST/LT, so the "Your realized capital gains this year:
+   $X ST · $Y LT" line is traceable. Built to MIRROR computeYearRealized
+   branch-for-branch (same sources, same MIXED split, same YieldMax
+   handling) so the subtotals tie to that line to the cent:
+     ST items Σ = stockST + optsST   ·   LT items Σ = stockLT
+   Stocks/ETFs/fidelity itemize per position; options group by
+   underlying (all option P&L is ST per IRS). Pure/read-only.
+──────────────────────────────────────────────────────────────── */
+function _realizedSplitYr(sells, yr, noneAsLT){
+  let st = 0, lt = 0;
+  for(const sell of (sells || [])){
+    const dt = dashParseDate(sell.date);
+    if(!dt || dt.getFullYear() !== yr) continue;
+    const g = Number(sell.realizedGL || 0);
+    const cls = stksNormTerm(sell.isLongTerm);
+    if(cls === 'ST') st += g;
+    else if(cls === 'LT') lt += g;
+    else if(cls === 'MIXED'){
+      for(const c of (sell.lotsConsumed || [])){
+        const r = (c.shares > 0 && sell.sharesConsumed > 0) ? c.shares / sell.sharesConsumed : 0;
+        if(c.isLongTerm) lt += g * r; else st += g * r;
+      }
+    } else if(noneAsLT) lt += g;   // 'none': ETFs→LT (mirrors computeYearRealized); stocks ignore
+  }
+  return { st, lt };
+}
+
+function taxesRealizedItems(yr){
+  yr = yr || new Date().getFullYear();
+  const CY = new Date().getFullYear();
+  const s = appData.schwab || {}, f = appData.fidelity || {};
+  const st = [], lt = [];
+  const add = (arr, sym, detail, gl) => { if(Math.abs(gl) >= 0.005) arr.push({ sym, detail, gl }); };
+
+  // Stocks (exclude YieldMax). Current year uses stksRealizedYTDSplit exactly as
+  // computeYearRealized does; prior years use the year-filtered inline split.
+  for(const stk of (s.stocks || [])){
+    if(YIELDMAX_SYMS.includes(stk.symbol)) continue;
+    const sp = (yr === CY) ? stksRealizedYTDSplit(stk) : _realizedSplitYr(stk._sells || stk.sells, yr, false);
+    add(st, stk.symbol, 'Stock', sp.st); add(lt, stk.symbol, 'Stock', sp.lt);
+  }
+  // Historical (fully-closed) stocks
+  for(const stk of (s.historicalStocks || [])){
+    if(YIELDMAX_SYMS.includes(stk.symbol)) continue;
+    const sp = _realizedSplitYr(stk.sells, yr, false);
+    add(st, stk.symbol, 'Stock · closed', sp.st); add(lt, stk.symbol, 'Stock · closed', sp.lt);
+  }
+  // YieldMax ETFs (v2.5 sells) — ROC-adjusted basis
+  for(const e of (s.etfs || [])){
+    const sp = _realizedSplitYr(e.sells, yr, true);
+    const inYr = (e.sells || []).filter(x => { const d = dashParseDate(x.date); return d && d.getFullYear() === yr; });
+    const d2 = (inYr.length && inYr[inYr.length-1].date) ? ('ETF · sold ' + inYr[inYr.length-1].date + ' · ROC-adj') : 'ETF · ROC-adj basis';
+    add(st, e.symbol, d2, sp.st); add(lt, e.symbol, d2, sp.lt);
+  }
+  // Fidelity positions
+  for(const pos of (f.positions || [])){
+    const sp = fidRealizedYTDSplit(pos, yr);
+    add(st, pos.symbol, 'Stock · Fidelity', sp.st || 0); add(lt, pos.symbol, 'Stock · Fidelity', sp.lt || 0);
+  }
+  // Options (Schwab) — all ST; grouped by underlying
+  const oSum = {}, oCnt = {};
+  for(const t of (s.optionTrades || [])){
+    if(t.status !== 'closed') continue;
+    const dt = dashParseDate(t.closeDate);
+    if(!dt || dt.getFullYear() !== yr) continue;
+    const u = t.underlying || '—';
+    oSum[u] = (oSum[u] || 0) + Number(t.realizedPL || 0);
+    oCnt[u] = (oCnt[u] || 0) + 1;
+  }
+  Object.keys(oSum).forEach(u => add(st, u, 'Options · ' + oCnt[u] + (oCnt[u]===1?' closed':' closed'), oSum[u]));
+
+  const bySort = (a, b) => a.gl - b.gl;   // losses first
+  st.sort(bySort); lt.sort(bySort);
+  return { st, lt, stTotal: st.reduce((a,b)=>a+b.gl,0), ltTotal: lt.reduce((a,b)=>a+b.gl,0) };
+}
+
+function taxesBreakdownCollapsed(){
+  return !!(appData.settings && appData.settings.txsBreakdownCollapsed === true);   // default: expanded
+}
+function txsBreakdownToggle(){
+  if(!appData.settings) appData.settings = {};
+  appData.settings.txsBreakdownCollapsed = !taxesBreakdownCollapsed();
+  const c = el('txsBreakdownCard');
+  if(c) c.classList.toggle('collapsed', appData.settings.txsBreakdownCollapsed);
+  if(typeof autoSave === 'function') autoSave();
+}
+
+/* Build the collapsible breakdown card HTML. Header totals mirror the banner
+   (whole dollars via exitFmt); item rows + group subtotals show cents so the
+   rounding is visible. */
+function taxesRealizedBreakdownHtml(yr){
+  const it = taxesRealizedItems(yr);
+  const money = (v) => (typeof exitFmt === 'function') ? exitFmt(v) : ('$' + Math.round(v));
+  const fc = (v) => (v < 0 ? '−$' : '$') + Math.abs(Number(v)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const sc = (v) => v < 0 ? 'neg' : 'pos';
+  const grp = (title, items, total) => {
+    const rows = items.length
+      ? items.map(i => '<div class="txs-rb-irow"><span class="isym">'+i.sym+'</span><span class="imeta">'+i.detail+'</span><span class="iamt '+sc(i.gl)+'">'+fc(i.gl)+'</span></div>').join('')
+      : '<div class="txs-rb-irow empty"><span class="imeta">nothing realized this year</span></div>';
+    return '<div class="txs-rb-grp"><div class="txs-rb-gh"><span class="gl">'+title+'</span><span class="gnet '+sc(total)+'">net '+fc(total)+'</span></div>'+rows+'</div>';
+  };
+  const collapsed = taxesBreakdownCollapsed();
+  return '<div class="txs-rb'+(collapsed?' collapsed':'')+'" id="txsBreakdownCard">'+
+      '<div class="txs-rb-hdr" onclick="txsBreakdownToggle()" title="Click to expand / collapse">'+
+        '<span class="chev">▸</span>'+
+        '<span class="t">Realized so far this year — what\u2019s counted</span>'+
+        '<span class="tot"><span class="pos">ST '+money(it.stTotal)+'</span> · <span class="neg">LT '+money(it.ltTotal)+'</span></span>'+
+      '</div>'+
+      '<div class="txs-rb-body">'+
+        grp('Short-term', it.st, it.stTotal)+
+        grp('Long-term', it.lt, it.ltTotal)+
+        '<div class="txs-rb-foot">Pulled from the same realized data as the <b>Realized Gains</b> tab — every position you sell this year lands here automatically, so these totals always tie to the line above (which rounds to whole dollars). Options group by underlying; all option P&amp;L is short-term.</div>'+
+      '</div>'+
+    '</div>';
+}
+
 /* ── Taxes Rail ────────────────────────────────────────── */
 function taxesRailSetActive(sectionId){
   document.querySelectorAll('#taxesRail .sp-rail-item').forEach(b => {
@@ -7351,6 +7495,7 @@ function renderTaxHarvest(year){
 
   if(!cands.length){
     body.innerHTML='<div class="txs-hv-baseline">Realized this year: <b>'+money(stG)+'</b> short-term · <b>'+money(ltG)+'</b> long-term.</div>'+
+      taxesRealizedBreakdownHtml(yr)+   // v3.1.0
       '<div style="padding:18px 0;color:var(--text3);font-size:12.5px">No harvest candidates right now — no ETF or stock position is currently at a loss. When one is, it will appear here to plan against these gains.</div>';
     return;
   }
@@ -7378,6 +7523,7 @@ function renderTaxHarvest(year){
 
   body.innerHTML =
     baseline +
+    taxesRealizedBreakdownHtml(yr)+   // v3.1.0 · "what's counted" breakdown, under the banner
     '<div class="txs-hv-cands">'+rowsHtml+'</div>'+
     '<div id="txsHvResult"></div>'+
     '<div class="txs-hv-caveat">Planning estimate only — nothing is realized until you sell, and final numbers depend on all your year-end gains and losses. Harvesting a wash-flagged name (bought within 30 days) disallows that loss. Not tax advice; reconcile with your 1099-B and CPA at filing.</div>';
@@ -10455,7 +10601,11 @@ function etfsFmtMonthYear(d){
 /* ── Render: pill strip ──────────────────────────────────── */
 function etfsRenderPills(selectedSym){
   const wrap = el('etfsPills'); if(!wrap) return;
-  const etfs = appData.schwab?.etfs || [];
+  // v3.0.1 · held funds first, closed/sold pushed to the right. Display-only copy +
+  // stable partition (Array.sort is stable) — preserves each group's storage order and
+  // never mutates appData.schwab.etfs.
+  const _closed = e => !!e.closed || ((e.shares||0) <= 0 && (e.sells||[]).length > 0);
+  const etfs = (appData.schwab?.etfs || []).slice().sort((a,b)=> (_closed(a)?1:0) - (_closed(b)?1:0));
   wrap.innerHTML = '';
   if(!etfs.length){
     wrap.innerHTML = `<div style="font-size:11.5px;color:var(--text3);font-family:var(--mono);font-style:italic">No YieldMax ETFs yet</div>`;
