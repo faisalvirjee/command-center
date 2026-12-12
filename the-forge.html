@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- The Forge v3.0.0 | Command Center Suite | v3.0.0 = Unified ETF-sell path (ROC-adjusted realized G/L) + Harvested/closed section. (Version: Faisal chose a clean v3.0.0 major to avoid confusion — it sorts cleanly above the prior v2.33.1 and doesn't reuse the old v2.5.x line. The build spec called this v2.34.0; same scope, relabeled as the v3 baseline.) CONTEXT: YieldMax income ETFs (TSLY/ULTY/AMDY/CONY) live in schwab.etfs[], built as a buy-and-hold income engine (coverage %, breakeven, NAV-drag) with NO sell path and no realized-G/L concept. Faisal sold CONY + ULTY for tax-loss harvesting; on CSV import the Sell rows fell through to Stock Sells, found no stock lots (these live in etfs[], not stocks[]), and flagged a phantom oversell — committing would have booked ~$947 of proceeds with ZERO basis (phantom gain instead of a real harvest loss). He cancelled. THIS BUILD adds a real sell/realized path. (1) DUAL-BASIS MODEL — a closed YieldMax position has TWO both-correct headline numbers using DIFFERENT bases on purpose, ROC never double-counted: lifetime net ('did I win') = lifetimeDivs + proceeds − ORIGINAL cost (the honest multi-year verdict; ROC sits inside lifetimeDivs); realized capital loss (taxes) = proceeds − ROC-ADJUSTED basis (matches Schwab 1099-B). Same ROC dollars, two lanes. Engine: impEtfAdjustedBasis (reuses the harvest engine's exact formula — _schwabAdjustedCost else totalCost−_rocCumulative), impEtfLifetimeDivs (seedDivs + Σ dividends[], = dashEtfCoverage's 'Divs Received', computed directly so it survives shares→0), impEtfSellCompute (FIFO for lot-consumption + holding-period ONLY; realizedGL on ROC-adj basis; verdictNet + recoveredPct stored separately), impBuildEtfSellRecord (mirrors the stock-sell shape so every reader works; costBasis=ROC-adj; + ETF audit fields rocAdjustedBasis/originalCostAtSale/lifetimeDivsAtClose/recoveredPct/verdictNet/isFull), impCommitEtfSell (FIFO-consume, write etfs[].sells[], full sale→shares/totalCost/ROC zeroed + lots emptied + closed flagged; partial→pro-rated blended-ROC approximation, caveat in code). (2) IMPORTER ROUTING — impCategorizeSchwab builds a DYNAMIC etfs[] symbol set (not the hardcoded IMP_ETF_SYMS 4-list) and routes matched Sell rows to a new cats.etfSells bucket + commit path (impCommitSchwab), removing the phantom oversell. New 'ETF Sells' preview section (impRenderPreview/impRenderSection/impRenderRow 'etfSell' kind shows ROC-adj basis + realized tax loss + lifetime verdict + recovered%). (3) RECONCILIATION — proceeds tie out: new committed etfs[].sells step in runReconciliation (2b, proceeds IN net of fees, kind 'etfSell') + pre-commit POST-IMPORT preview in _reconWalkExtraRows ('pendingImport-etfSell'); ETF buys are pre-seed so only the SALE is a new in-window cash event. (4) READ-SITE INTEGRATIONS — dashKpiTotals etfPLYtd loop REPOINTED from s.stocks(YieldMax→never matched) to s.etfs[].sells, lighting up the dormant 'ETF P&L YTD' tile + feeding ytdGains; computeYearRealized adds an etfs[].sells loop → stockLT/stockST (all LT here); taxesLotRows includes ETF sell rows (Realized Gains table + tiles); Tax-Loss Harvest planner drops sold ETFs automatically (exitComputeAll already filters shares>0 — verified). (5) ETF TAB — held cards unchanged; new 'Harvested / closed' section pinned to the bottom, COLLAPSED by default (appData.settings.etfsClosedCollapsed, same pattern as Margin Room), header one-liner 'N funds · lifetime net ±X · tax loss −Y · recovered Z%', one verdict-first row per closed fund (lifetime-net 20px headline red/green · lifetime divs green · proceeds neutral · tax loss in accent/blue never red — a harvest loss is an asset) + dual-basis footnote; all forward-looking machinery omitted from closed rows; new 'Realized YTD' cell in the summary strip (grid 6→7 cols); 'sold' pill marker on closed ETFs; closed-aware body message. (6) TRANSACTIONS — etfs[].sells flattened as ledger rows (trnFlattenSchwab, reuse 'stocks' cat), deletable via a new 'etfSell' case that REVERSES the position (trnReverseEtfSell restores shares/totalCost/ROC fields/lots + re-opens, since a full sale mutated the position record itself — stricter than a stock-sell bare splice). (7) WASH-SALE — computeWashSales now indexes ETF buy lots + runs etfs[].sells through the loss processor; CONY/ULTY distributions were Cash (no DRIP) + only 2024-25 seed lots → $0 disallowed, confirmed clean (engine still evaluates). BUILD-TIME DEEP-TEST vs forge_data_2026-12-11.json + the real CSV reproduced to the cent: CONY 20@$10.16 → proceeds $203.20, verdict −$799.04, tax −$1,138.53, recovered 67.5%; ULTY 40@$18.61 −$0.02 → proceeds $744.38, verdict +$249.59 (lifetime WIN, >100% recovered) AND tax −$1,304.32 harvestable (the dual-story case); importer routed both to the ETF bucket (no oversell); post-import reconciliation drift ties to $0.00; harvest planner excludes both post-close; wash clean $0. node --check passes on all 3 inline <script> blocks. 3-place version bump → 3.0.0: APP_VERSION, lock-screen literal, this banner. -->
 <!-- The Forge v2.33.1 | Command Center Suite | v2.33.1 = Two reconcile-UX refinements Faisal asked for after live-testing v2.33.0. (1) PREVIEW-BEFORE-COMMIT SOFT GUARD — he hit Confirm before Run Preview and it committed; the old code silently auto-ran the preview and committed in the same click, so he never SAW the drift/margin numbers before they were locked in (the real blind spot — not a skipped calc). Now: a current preview = _impReconState.postResult present, and impReconOnInput() already nulls that the instant any reconcile field changes, so 'edited a value after previewing' counts as stale too. On Confirm with cash entered but no current preview, impCommit() runs the preview, toasts 'review then Confirm again', and RETURNS without committing — a second Confirm (now that postResult is current) commits. Soft by choice (his call): one extra click only when the mistake is about to happen, zero friction when he did preview. The separate no-cash-at-all path keeps its existing hard confirm() to import without reconciling (deliberate escape). (2) FIELD ORDER now mirrors his Schwab Balance Details scan path — left column top→bottom (Live cash, then Option Requirement), then right column top→bottom (MTD Interest Owed, Margin Equity, Margin Rate), with Snapshot date moved last (auto-filled, not copied from Schwab). The two optional both-or-neither pairs are interleaved as a result, which is fine — pair validation is order-independent; this is purely copy-paste-tab-down convenience. node --check passes (3 blocks); guard decision table headless-tested (cash-no-preview→stop, previewed-then-edited→stop, current-preview→commit, no-cash→skip dialog, second-confirm→commit) with the modeled condition verified verbatim against source; all 6 reconcile field ids confirmed intact/unique after the reorder. APP_VERSION 2.33.0 → 2.33.1 + lock-screen literal. -->
 <!-- The Forge v2.33.0 | Command Center Suite | v2.33.0 = Margin interest tracking + collapsible Margin Room (Faisal now carries a real debit balance; Schwab started charging interest). FIVE parts. (1) TWO-TRACK MODEL — the key insight from his two screenshots: Cash & Cash Investments (-$48,371.07) and Balance Subject to Interest ($48,382.63) differ by exactly the Month-to-Date Interest Owed ($11.56) because interest compounds daily before it posts. So two distinct numbers: ACCRUED (Schwab's running MTD estimate, not yet a realized cost) and POSTED (the real charge once it hits cash). (2) ACCRUAL SNAPSHOT — MTD Interest Owed + Margin Rate added as a second independent both-or-neither optional pair in the IMPORT reconcile card (#impReconMtdInt/#impReconMarginRate, impReconRun validation, stored into the same marginHistory[] entry as the cushion pair via impCommit; both pairs now coexist per entry, written if either is present). Gives a margin-rate-change history for free. (3) POSTED CHARGES — new schwab.cash.marginInterestCharges[] array, amounts stored NEGATIVE (an expense), kept entirely separate from Credit Interest income (different tax treatment, never netted). Entered via a new manual-entry type 'Margin Interest Charge' (Schwab; positive input, sign-flipped on commit). CSV import-matching deferred — don't know Schwab's exact action label until a real charge posts, same discipline as Special Qual Div. (4) YTD GAINS now subtracts POSTED margin interest only (mrMarginInterestYtd, current-year, already-negative) — accrued is deliberately excluded (not realized yet); sub-label updated to 'div + opt + int + stk + etf − margin int'. New Dashboard tile 'Margin Int YTD' (stats strip grown 8→9 cols): headline = posted cost (red when negative), muted sub-line = latest accrued-not-yet-posted snapshot + date, so the two never blur. New 'Margin Interest' subsection in the Margin Room card: Rate / MTD accrued / YTD posted + a rate-change line that stays silent until a rate actually differs between readings. (5) COLLAPSIBLE MARGIN ROOM (his request — dashboard got noisy) — #mrCard.collapsed via appData.settings.marginRoomCollapsed, DEFAULT collapsed (true when unset), chevron toggle (mrToggleCollapse persists via autoSave); header keeps a one-line cushion summary while collapsed so it's still glanceable. (6) TAXES tab — Form 4952 investment-interest-expense note appended to After-Tax Estimate (taxesMarginInterestNoteHTML), SILENT until a real charge is posted; shows the paid amount + a rough 'income pool that counts without an election' (non-qual divs + taxable interest) as a gut-check, explicitly NOT a deduction calculator and marked not-tax-advice — qualified-div/LTCG election is CPA territory. SCOPE NOTE: interest fields added to the import reconcile flow (Faisal's actual path) but NOT the standalone Cash Reconciliation modal — both share marginHistory[] so no data split. node --check passes (3 blocks); headless-tested YTD math, current-year filtering, collapse default/toggle/persist against the app's real dashParseDate. APP_VERSION 2.32.0 → 2.33.0 + lock-screen literal. -->
 <!-- The Forge v2.32.0 | Command Center Suite | v2.32.0 = Three items from the margin-debit investigation session. (1) Margin Room wording fix: "Safe to withdraw up to $X before you'd be in margin" was wrong once cash itself can go negative (a margin debit balance) while the cushion is still positive — those are two different things (cash sign vs. distance from the maintenance requirement). Reworded to "before a maintenance call." (2) Cash tile in the Dashboard stats strip now goes red when negative, matching the Unrealized G/L and Wash Sales KPI tiles' existing red-on-negative treatment — text-color only (via the existing .dash-stat.red rule from v2.30.0), not a bordered box, since the stats strip is one shared container with thin dividers rather than individual tile boxes (same visual language the Margin Cushion tile already uses in that same strip). Reached via el('sCash').parentElement rather than adding a new markup id. (3) Stale-expiry detection — surfaced by a real incident: JMKE 11/20/2026 17.50 P sat marked "open" for 17+ days after its expiry with no close/expire/assign transaction ever recorded, silently eating a live-price-mark fetch every cycle (Yahoo can't serve chain data for a past expiration) and never surfacing on its own — it took a multi-screenshot investigation (Schwab Transactions search, then Schwab's live Positions page) to confirm Schwab didn't actually still have it open. ROOT CAUSE of why the UI never flagged it: optsRenderOpenPanelHTML's DTE calc was `Math.max(0, Math.ceil((expD-today)/86400000))` — clamped to a floor of 0, so a past-due expiry just displayed "0 DTE" indistinguishable from "expires today." FIX: new dashStaleOpenOptions() computes the real, UNCLAMPED day count per open leg (realDte, can go negative) — two surfaces: a new Dashboard banner (#dashBannerStale, same seed/wash pattern, gold, "Open Options →" CTA via the existing dashJumpToOpts()) showing count + the worst-overdue leg; and a per-card badge + dashed-red outline (.stale-expiry) on the Options tab's open-positions list itself, right where you'd actually go to review it. The existing clamped `dte` is left untouched for the normal "X DTE" display — realDte is a separate, additive calculation used only to drive the warning. node --check passes (3 blocks). APP_VERSION 2.31.2 → 2.32.0 + lock-screen literal. -->
@@ -2427,7 +2428,7 @@
     }
 
     /* ─── v2.8.0 ETFs summary strip ───────────────────────── */
-    .etfs-stats{display:grid;grid-template-columns:repeat(6,1fr);gap:0;
+    .etfs-stats{display:grid;grid-template-columns:repeat(7,1fr);gap:0;
       background:var(--card);border:1px solid var(--border);border-radius:10px;
       padding:12px 0;margin-bottom:14px}
     .etfs-stat{display:flex;flex-direction:column;gap:3px;
@@ -2454,6 +2455,43 @@
       .etfs-stat:nth-last-child(-n+3){border-bottom:1px solid var(--border)}
       .etfs-stat:nth-last-child(-n+2){border-bottom:none}
     }
+    /* v2.5 · Harvested / closed ETF section — verdict-first, collapsed by default */
+    .etfs-closed{background:var(--card);border:1px solid var(--border);border-radius:10px;
+      margin:16px 0 6px;overflow:hidden}
+    .etfs-closed-hdr{display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;
+      user-select:none}
+    .etfs-closed-hdr .chev{font-size:11px;color:var(--text3);transition:transform .15s;margin-left:-2px}
+    .etfs-closed:not(.collapsed) .etfs-closed-hdr .chev{transform:rotate(90deg)}
+    .etfs-closed-hdr .t{font-size:12px;font-weight:600;color:var(--text);letter-spacing:.3px}
+    .etfs-closed-hdr .one{font-size:11px;color:var(--text2);font-family:var(--mono);margin-left:auto;
+      text-align:right;line-height:1.35}
+    .etfs-closed-hdr .one .neg{color:var(--red)} .etfs-closed-hdr .one .pos{color:var(--green)}
+    .etfs-closed-hdr .one .acc{color:var(--acc)}
+    .etfs-closed-body{border-top:1px solid var(--border);padding:4px 0}
+    .etfs-closed.collapsed .etfs-closed-body{display:none}
+    .etfs-closed-row{padding:12px 16px;border-bottom:1px solid var(--border)}
+    .etfs-closed-row:last-child{border-bottom:none}
+    .etfs-closed-row .rhead{display:flex;align-items:baseline;gap:8px;margin-bottom:9px}
+    .etfs-closed-row .rhead .sym{font-size:14px;font-weight:700;color:var(--text);letter-spacing:.4px}
+    .etfs-closed-row .rhead .meta{font-size:10.5px;color:var(--text3);font-family:var(--mono)}
+    .etfs-closed-row .rhead .rec{margin-left:auto;font-size:10.5px;font-family:var(--mono);
+      padding:2px 8px;border-radius:20px;border:1px solid var(--border2);color:var(--text2)}
+    .etfs-closed-row .rec.house{color:var(--green);border-color:rgba(74,222,128,.35)}
+    .etfs-cg{display:grid;grid-template-columns:repeat(4,1fr);gap:0}
+    .etfs-cg .c{display:flex;flex-direction:column;gap:2px;padding:0 14px;
+      border-right:1px solid var(--border)}
+    .etfs-cg .c:first-child{padding-left:0} .etfs-cg .c:last-child{border-right:none}
+    .etfs-cg .c .l{font-size:9px;font-weight:600;color:var(--text3);text-transform:uppercase;
+      letter-spacing:.7px;font-family:var(--mono)}
+    .etfs-cg .c .v{font-size:13px;font-weight:600;font-family:var(--mono);color:var(--text);line-height:1.2}
+    .etfs-cg .c .s{font-size:9px;color:var(--text3);font-family:var(--mono);line-height:1.2}
+    .etfs-cg .c.hero .v{font-size:20px} .etfs-cg .c.hero .v.neg{color:var(--red)} .etfs-cg .c.hero .v.pos{color:var(--green)}
+    .etfs-cg .c .v.green{color:var(--green)} .etfs-cg .c .v.acc{color:var(--acc)}
+    .etfs-closed-foot{font-size:10px;color:var(--text3);font-family:var(--mono);line-height:1.45;
+      padding:10px 16px 12px;border-top:1px solid var(--border)}
+    @media (max-width:560px){ .etfs-cg{grid-template-columns:repeat(2,1fr);row-gap:11px}
+      .etfs-cg .c{border-right:none} .etfs-cg .c:nth-child(odd){border-right:1px solid var(--border)} }
+    .etfs-pill.sold{opacity:.72} .etfs-pill .pct.sold{color:var(--text3);font-style:italic}
 
     /* Responsive */
     @media (max-width: 1100px){
@@ -3185,7 +3223,7 @@
     <div class="lc-icon-brand"></div>
     <div class="lc-title">The Forge</div>
     <div class="lc-sub">Capital Forged. Premium Collected.</div>
-    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v2.33.1</div>
+    <div class="lc-ver" id="lockScreenVersion"><!-- APP_VERSION -->v3.0.0</div>
     <div id="loginMode">
       <div class="pw-wrap">
         <input type="password" id="pwInp" class="pw-inp" placeholder="Password"
@@ -3558,6 +3596,7 @@
             <div class="etfs-stat"><div class="l">Unrealized G/L</div><div class="v" id="etfsStripUnreal">—</div><div class="sub" id="etfsStripUnrealPct"></div></div>
             <div class="etfs-stat green"><div class="l">Divs Received</div><div class="v" id="etfsStripDivs">—</div></div>
             <div class="etfs-stat netpos"><div class="l">Net Position</div><div class="v" id="etfsStripNet">—</div><div class="sub">divs + unrealized</div></div>
+            <div class="etfs-stat"><div class="l">Realized YTD</div><div class="v" id="etfsStripRealized">—</div><div class="sub" id="etfsStripRealizedSub">harvested</div></div>
           </div>
 
           <!-- Pill strip + right-aligned coverage legend -->
@@ -3576,6 +3615,9 @@
 
           <!-- Active ETF body (re-renders on pill click) -->
           <div id="etfsBody"></div>
+
+          <!-- v2.5 · Harvested / closed section (verdict-first, collapsed by default) -->
+          <div id="etfsClosedSection" class="etfs-closed collapsed" style="display:none"></div>
 
           <!-- Footer -->
           <div class="etfs-foot">
@@ -5689,7 +5731,7 @@
 /* ════════════════════════════════════════════════════════
    CONSTANTS
 ════════════════════════════════════════════════════════ */
-const APP_VERSION = "2.33.1";
+const APP_VERSION = "3.0.0";
 const CLIENT_ID   = "305146523481-1gucm4vggu2pmucqjgae0vhb1deavnqb.apps.googleusercontent.com";
 const SCOPES      = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE  = "forge_data.json";
@@ -7013,6 +7055,26 @@ function computeYearRealized(year){
     }
   }
 
+  // ── Schwab ETFs (v2.5) — YieldMax income ETF sells in etfs[].sells. An ETF capital
+  //    loss is still a capital loss and flows into the same stockLT/stockST pools (all
+  //    current ETF sells are long-term). realizedGL is the ROC-adjusted (tax) number. ──
+  for(const e of (s.etfs || [])){
+    for(const sell of (e.sells || [])){
+      const dt = dashParseDate(sell.date);
+      if(!dt || dt.getFullYear() !== yr) continue;
+      const g = Number(sell.realizedGL || 0);
+      const cls = stksNormTerm(sell.isLongTerm);
+      if(cls === 'ST') stockST += g;
+      else if(cls === 'MIXED'){
+        for(const c of (sell.lotsConsumed || [])){
+          const ratio = c.shares > 0 && sell.sharesConsumed > 0 ? c.shares / sell.sharesConsumed : 0;
+          const cG = g * ratio;
+          if(c.isLongTerm) stockLT += cG; else stockST += cG;
+        }
+      } else stockLT += g;   // 'LT' / 'none' → long-term
+    }
+  }
+
   // ── Fidelity positions ──
   for(const pos of (f.positions || [])){
     const fp = fidRealizedYTDSplit(pos, yr);
@@ -7096,6 +7158,10 @@ function taxesLotRows(year){
   for(const stk of (appData.schwab?.historicalStocks || [])){
     if(YIELDMAX_SYMS.includes(stk.symbol)) continue;
     addSellRows(stk.sells, stk.symbol, 'Schwab');
+  }
+  // Schwab ETF sells (v2.5) — YieldMax income ETFs, ROC-adjusted basis in sell.costBasis.
+  for(const e of (appData.schwab?.etfs || [])){
+    addSellRows(e.sells, e.symbol, 'Schwab');
   }
   // Fidelity positions
   for(const pos of (appData.fidelity?.positions || [])){
@@ -7872,6 +7938,12 @@ function computeWashSales(year){
   for(const pos of (appData.fidelity?.positions || [])){
     indexBuys(pos, 'Fidelity');
   }
+  // v2.5 · index ETF buy lots too, so a rebuy of a harvested ETF within ±30 days is
+  // caught as a wash replacement. CONY/ULTY lots are 2024–25 (far outside the window)
+  // → no replacement → clean, but the engine must still evaluate them.
+  for(const e of (appData.schwab?.etfs || [])){
+    indexBuys(e, 'Schwab');
+  }
 
   // ── Build STO-puts index by underlying ──
   // (v2.3.2a: id added for option-loss self-match guard)
@@ -7995,6 +8067,13 @@ function computeWashSales(year){
   }
   for(const pos of (appData.fidelity?.positions || [])){
     processSells(pos.sells, pos.symbol, 'Fidelity');
+  }
+  // v2.5 · ETF sells through the same loss processor. harvesting while receiving monthly
+  // distributions is wash-risk ONLY if DRIP is on or shares are rebought within ±30 days —
+  // Faisal confirmed no DRIP and no rebuy for CONY/ULTY, and distributions were Cash (not
+  // reinvested), so the engine correctly finds $0 disallowed. It must still evaluate.
+  for(const e of (appData.schwab?.etfs || [])){
+    processSells(e.sells, e.symbol, 'Schwab');
   }
 
   // ── Process option BTC losses (v2.3.2a) ──
@@ -9492,16 +9571,25 @@ function dashKpiTotals(){
     }
   }
 
-  // ETF P&L YTD — Schwab YieldMax only (treated as ETFs throughout app)
+  // ETF P&L YTD — v2.5 · YieldMax income ETFs live in etfs[].sells (ROC-adjusted realized
+  // G/L), NOT stocks[]. The old loop iterated s.stocks for YieldMax symbols and never
+  // matched, so this tile sat dormant ("— / No sells YTD"). Repointed at etfs[].sells;
+  // realizedGL is the tax number, all current sells are long-term.
   let etfPLYtd = 0, etfLtYtd = 0, etfStYtd = 0, etfSellCount = 0;
-  for(const stk of (s.stocks||[])){
-    if(!YIELDMAX_SYMS.includes(stk.symbol)) continue;
-    const sp = stksRealizedYTDSplit(stk);
-    etfPLYtd += sp.total;
-    etfLtYtd += sp.lt;
-    etfStYtd += sp.st;
-    for(const sell of (stk.sells||[])){
-      if(dashIsYTD(sell.date)) etfSellCount++;
+  for(const e of (s.etfs||[])){
+    for(const sell of (e.sells||[])){
+      if(!dashIsYTD(sell.date)) continue;
+      etfSellCount++;
+      const g = Number(sell.realizedGL||0);
+      etfPLYtd += g;
+      const cls = stksNormTerm(sell.isLongTerm);
+      if(cls === 'ST') etfStYtd += g;
+      else if(cls === 'MIXED'){
+        for(const c of (sell.lotsConsumed||[])){
+          const ratio = (c.shares>0 && sell.sharesConsumed>0) ? c.shares/sell.sharesConsumed : 0;
+          if(c.isLongTerm) etfLtYtd += g*ratio; else etfStYtd += g*ratio;
+        }
+      } else etfLtYtd += g;   // 'LT' (and treat 'none' as LT — all ETF lots are long-term)
     }
   }
 
@@ -10277,6 +10365,10 @@ function etfsMigrate(){
   if(Array.isArray(s.etfs)){
     for(const e of s.etfs){
       if(!('rocToDate' in e)) e.rocToDate = null;
+      // v2.5 · ETF sell path — idempotent defaults.
+      if(!Array.isArray(e.sells)) e.sells = [];
+      if(!('closed' in e))     e.closed = (Number(e.shares)||0) <= 0 && (e.sells||[]).length > 0;
+      if(!('closedDate' in e)) e.closedDate = null;
     }
   }
   // Backfill divType on pre-Phase-2 Schwab dividend rows.
@@ -10376,11 +10468,17 @@ function etfsRenderPills(selectedSym){
     const divs = etfsDivsFor(e.symbol);
     const dec  = etfsDeclineStats(divs).declining;
     const isActive = (e.symbol === selectedSym);
-    const warn = dec ? `<span class="warn" title="Trailing-4 avg below trailing-8 avg — distributions declining">⚠</span>` : '';
+    // v2.5 · closed/sold ETFs show a muted "sold" marker instead of a coverage %
+    const isClosed = !!e.closed || ((e.shares||0) <= 0 && (e.sells||[]).length > 0);
+    const warn = (dec && !isClosed) ? `<span class="warn" title="Trailing-4 avg below trailing-8 avg — distributions declining">⚠</span>` : '';
     const btn = document.createElement('button');
-    btn.className = 'etfs-pill' + (isActive ? ' active' : '');
+    btn.className = 'etfs-pill' + (isActive ? ' active' : '') + (isClosed ? ' sold' : '');
     btn.type = 'button';
-    btn.innerHTML = `
+    btn.innerHTML = isClosed ? `
+      <span class="pdot none"></span>
+      <span class="sym">${dashEscape(e.symbol)}</span>
+      <span class="pct sold" title="Position closed — see Harvested / closed">sold</span>
+    ` : `
       <span class="pdot ${tier}"></span>
       <span class="sym">${dashEscape(e.symbol)}</span>
       <span class="pct ${tier}">${pct}</span>
@@ -10574,6 +10672,21 @@ function etfsRenderStrip(){
   // Sign-based tinting on Unrealized and Net Position
   setSign('etfsStripUnreal', unreal);
   setSign('etfsStripNet',    netPos);
+
+  // v2.5 · Realized YTD across closed/sold ETFs (ROC-adjusted tax G/L). Always shown;
+  // "—" when no ETF sells this year. Reads etfs[].sells directly (not the held filter).
+  let realizedYtd = 0, closedCnt = 0, anySell = false;
+  const yr = new Date().getFullYear();
+  for(const e of (appData.schwab?.etfs || [])){
+    for(const sell of (e.sells || [])){
+      const dt = dashParseDate(sell.date);
+      if(dt && dt.getFullYear() === yr){ realizedYtd += (Number(sell.realizedGL)||0); anySell = true; }
+    }
+    if(e.closed || ((e.shares||0) <= 0 && (e.sells||[]).length)) closedCnt++;
+  }
+  setText('etfsStripRealized', anySell ? fmtSigned(realizedYtd) : '—');
+  setText('etfsStripRealizedSub', closedCnt ? `${closedCnt} closed` : 'harvested');
+  setSign('etfsStripRealized', anySell ? realizedYtd : null);
 }
 
 function etfsRenderBody(sym){
@@ -10598,13 +10711,16 @@ function etfsRenderBody(sym){
   const remaining = Math.max(0, totalCost - divsCollected);
 
   if(!hasPos){
+    const isClosed = !!e.closed || (e.sells||[]).length > 0;
     body.innerHTML = `
       <div class="etfs-hdr">
         <div class="sym">${dashEscape(e.symbol)}</div>
         <div class="name">${dashEscape(e.name||'—')}</div>
-        <div class="pos">no position</div>
+        <div class="pos">${isClosed ? 'closed' : 'no position'}</div>
       </div>
-      <div class="etfs-none">No position held · awaiting Schwab buy</div>
+      <div class="etfs-none">${isClosed
+        ? `Position closed${e.closedDate?' '+dashEscape(e.closedDate):''} · realized result in <b>Harvested / closed</b> below`
+        : 'No position held · awaiting Schwab buy'}</div>
     `;
     const stamp = el('etfsStamp'); if(stamp) stamp.textContent = '—';
     return;
@@ -11542,6 +11658,111 @@ function renderExitOptionsPreview(){
 }
 
 /* ── Master render (hook for switchTab('etfs')) ──────────── */
+/* ── v2.5 · Harvested / closed ETF section ───────────────────────────
+   Once a YieldMax fund is liquidated the forward-looking income machinery
+   (coverage %, breakeven, run-rate, NAV-drag) is moot — only the net result
+   matters. This renders a verdict-first row per closed fund, collapsed by
+   default (same pattern/persistence as the Margin Room card). */
+function etfsClosedIsCollapsed(){
+  const st = appData.settings || {};
+  return st.etfsClosedCollapsed !== false;   // default true (collapsed) when unset
+}
+function etfsClosedToggle(){
+  if(!appData.settings) appData.settings = {};
+  appData.settings.etfsClosedCollapsed = !etfsClosedIsCollapsed();
+  const card = el('etfsClosedSection');
+  if(card) card.classList.toggle('collapsed', appData.settings.etfsClosedCollapsed);
+  if(typeof autoSave === 'function') autoSave();
+}
+/* Aggregate a closed fund's realized result across its sells[] (robust to partials). */
+function etfsClosedAgg(etf){
+  let proceeds=0, origCost=0, adjBasis=0, divs=0, taxGL=0, verdict=0, lastDate=null, firstBuy=null;
+  for(const sl of (etf.sells||[])){
+    proceeds += Number(sl.proceeds)||0;
+    origCost += Number(sl.originalCostAtSale)||0;
+    adjBasis += Number(sl.rocAdjustedBasis)||0;
+    divs     += Number(sl.lifetimeDivsAtClose)||0;
+    taxGL    += Number(sl.realizedGL)||0;
+    verdict  += Number(sl.verdictNet)||0;
+    const d = dashParseDate(sl.date); if(d && (!lastDate || d>lastDate)) lastDate=d;
+    for(const c of (sl.lotsConsumed||[])){ const b=dashParseDate(c.lotDate); if(b && (!firstBuy || b<firstBuy)) firstBuy=b; }
+  }
+  const recoveredPct = origCost>0 ? Math.round(((divs+proceeds)/origCost)*1000)/10 : null;
+  const heldYrs = (firstBuy && lastDate) ? Math.max(0, Math.round((lastDate-firstBuy)/31557600000*10)/10) : null;
+  return { symbol:etf.symbol, proceeds, origCost, adjBasis, divs, taxGL, verdict, recoveredPct,
+           closedDate: etf.closedDate || (lastDate ? null : null), lastDate, heldYrs };
+}
+function etfsRenderClosed(){
+  const host = el('etfsClosedSection'); if(!host) return;
+  const etfs = (appData.schwab?.etfs || []).filter(e =>
+    !!e.closed || ((e.shares||0) <= 0 && (e.sells||[]).length > 0));
+  if(!etfs.length){ host.style.display='none'; host.innerHTML=''; return; }
+  host.style.display='';
+  host.classList.toggle('collapsed', etfsClosedIsCollapsed());
+
+  const f2  = n => '$'+Math.abs(Number(n)||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const sgn = n => (Number(n)||0) < 0 ? '−' : '+';
+
+  const aggs = etfs.map(etfsClosedAgg);
+  let aProc=0,aOrig=0,aDivs=0,aTax=0,aVerd=0;
+  for(const a of aggs){ aProc+=a.proceeds; aOrig+=a.origCost; aDivs+=a.divs; aTax+=a.taxGL; aVerd+=a.verdict; }
+  const aRecovered = aOrig>0 ? Math.round(((aDivs+aProc)/aOrig)*1000)/10 : null;
+
+  const one = `${aggs.length} fund${aggs.length!==1?'s':''} · lifetime net <span class="${aVerd<0?'neg':'pos'}">${sgn(aVerd)}${f2(aVerd)}</span>`
+    + ` · tax loss <span class="acc">−${f2(Math.abs(Math.min(0,aTax)))}</span>`
+    + (aRecovered!=null?` · recovered ${aRecovered}%`:'');
+
+  const rows = aggs.map(a => {
+    const et = etfs.find(e=>e.symbol===a.symbol);
+    const _mdy = d => d ? `${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}/${d.getFullYear()}` : '—';
+    const closedStr = (et && et.closedDate) ? et.closedDate : _mdy(a.lastDate);
+    const heldStr = a.heldYrs!=null ? `held ${a.heldYrs}y` : '';
+    const recClass = (a.recoveredPct!=null && a.recoveredPct>=100) ? 'rec house' : 'rec';
+    const taxIsLoss = a.taxGL < 0;
+    return `
+      <div class="etfs-closed-row">
+        <div class="rhead">
+          <span class="sym">${dashEscape(a.symbol)}</span>
+          <span class="meta">closed ${dashEscape(closedStr)}${heldStr?' · '+heldStr:''}</span>
+          <span class="${recClass}">${a.recoveredPct!=null?a.recoveredPct+'% recovered':'—'}</span>
+        </div>
+        <div class="etfs-cg">
+          <div class="c hero">
+            <div class="l">Lifetime net · did I win</div>
+            <div class="v ${a.verdict<0?'neg':'pos'}">${sgn(a.verdict)}${f2(a.verdict)}</div>
+            <div class="s">divs + proceeds − orig cost</div>
+          </div>
+          <div class="c">
+            <div class="l">Lifetime divs</div>
+            <div class="v green">${f2(a.divs)}</div>
+            <div class="s">since inception</div>
+          </div>
+          <div class="c">
+            <div class="l">Proceeds</div>
+            <div class="v">${f2(a.proceeds)}</div>
+            <div class="s">net of fees</div>
+          </div>
+          <div class="c">
+            <div class="l">Tax ${taxIsLoss?'loss':'G/L'} · harvested</div>
+            <div class="v acc">${taxIsLoss?'−':'+'}${f2(a.taxGL)}</div>
+            <div class="s">LT · ROC-adj basis</div>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+
+  host.innerHTML = `
+    <div class="etfs-closed-hdr" onclick="etfsClosedToggle()" title="Click to expand / collapse">
+      <span class="chev">▸</span>
+      <span class="t">Harvested / closed</span>
+      <span class="one">${one}</span>
+    </div>
+    <div class="etfs-closed-body">
+      ${rows}
+      <div class="etfs-closed-foot">Two bases, both correct, ROC counted once: <b>lifetime net</b> uses original cost (ROC sits inside lifetime divs); <b>tax loss</b> uses the ROC-adjusted basis Schwab reports on the 1099-B. The same return-of-capital is never double-counted.</div>
+    </div>`;
+}
+
 function renderEtfsTab(){
   try{
     etfsMigrate();
@@ -11549,6 +11770,7 @@ function renderEtfsTab(){
     etfsRenderStrip();
     etfsRenderPills(sym);
     etfsRenderBody(sym);
+    etfsRenderClosed();   // v2.5
   }catch(err){
     console.warn('[renderEtfsTab]', err);
   }
@@ -13501,6 +13723,31 @@ function trnFlattenSchwab(){
     }
   }
 
+  // --- ETF sells (v2.5): YieldMax income ETF realized harvests (etfs[].sells). Reuse the
+  //     'stocks' cat so they show under the Stocks filter + the All view; the symbol
+  //     (CONY/ULTY) identifies them. Deletable like stock sells (reverses the position). ---
+  for(const e of (s.etfs || [])){
+    for(const sell of (e.sells || [])){
+      rows.push({
+        type: 'sell',
+        cat: 'stocks',
+        date: sell.date || '',
+        symbol: e.symbol || '',
+        action: 'Sell',
+        qty: sell.sharesConsumed || sell.shares || null,
+        price: sell.pricePerShare != null ? sell.pricePerShare : sell.price,
+        amount: sell.proceeds != null ? sell.proceeds : (sell.amount || 0),
+        washFlag: !!sell.washSaleFlag,
+        methodTag: null,
+        divQual: false,
+        _ref: sell,
+        _refKind: 'etfSell',
+        _refSymbol: e.symbol,
+        _refId: sell.id
+      });
+    }
+  }
+
   // --- Historical Stocks: fully-closed positions (generator v1.9.5+ preserves lots+sells).
   //     Pre-v1.9.5 generator: historicalStocks was summary-only — MSFT, NVDA, NKLA, AMZN,
   //     TSLA-LPL and all other fully-closed positions were invisible here. ---
@@ -14893,6 +15140,33 @@ function autoRollRenderOSG(){
 }
 
 /* ── Action: Delete (hard delete from underlying array) ─── */
+/* v2.5 · Reverse + remove an ETF sell. Unlike a stock sell (whose position record
+   persists), a full ETF sale mutated the position record itself (shares/basis zeroed,
+   lots emptied, closed flagged), so a bare splice would leave a broken ghost. Using the
+   amounts stored on the sell record we add the consumed portions back, restore each
+   consumed lot's shares, and re-open the position — then remove the record. Works for
+   full and partial sales. */
+function trnReverseEtfSell(etfs, symbol, sellId){
+  const etf = (etfs || []).find(e => e.symbol === symbol);
+  if(!etf || !Array.isArray(etf.sells)) return false;
+  const idx = etf.sells.findIndex(se => se.id === sellId);
+  if(idx < 0) return false;
+  const sell = etf.sells[idx];
+  const origCost = Number(sell.originalCostAtSale) || 0;
+  const adjBasis = Number(sell.rocAdjustedBasis) || 0;
+  etf.shares = impRoundShares((Number(etf.shares)||0) + (Number(sell.sharesConsumed)||0));
+  etf.totalCost = impRound2((Number(etf.totalCost)||0) + origCost);
+  etf._schwabAdjustedCost = impRound2((Number(etf._schwabAdjustedCost)||0) + adjBasis);
+  etf._rocCumulative = impRound2((Number(etf._rocCumulative)||0) + (origCost - adjBasis));
+  for(const c of (sell.lotsConsumed || [])){
+    const lot = (etf.lots || []).find(l => l.id === c.lotId);
+    if(lot) lot.shares = impRoundShares((Number(lot.shares)||0) + (Number(c.shares)||0));
+  }
+  if((Number(etf.shares)||0) > 0.00005){ etf.closed = false; etf.closedDate = null; }
+  etf.sells.splice(idx, 1);
+  return true;
+}
+
 function trnDeleteRow(key){
   const r = trnFindRefByKey(key);
   if(!r){ if(typeof toast==='function') toast('Record not found','warning'); return; }
@@ -14940,6 +15214,7 @@ function trnDeleteRow(key){
     case 'optionTrade':    removed = removeFromArr(s.optionTrades, t => t.id === r._refId); break;
     case 'stockLot':       removed = removeFromStockSubarr(s.stocks, r._refSymbol, 'lots'); break;
     case 'stockSell':      removed = removeFromStockSubarr(s.stocks, r._refSymbol, 'sells'); break;
+    case 'etfSell':        removed = trnReverseEtfSell(s.etfs, r._refSymbol, r._refId); break;
     case 'histStockLot':   removed = removeFromStockSubarr(s.historicalStocks, r._refSymbol, 'lots'); break;
     case 'histStockSell':  removed = removeFromStockSubarr(s.historicalStocks, r._refSymbol, 'sells'); break;
     case 'dividend':       removed = removeFromArr(s.dividends, d => d.id === r._refId); break;
@@ -18253,6 +18528,156 @@ function impBuildSellRecord(plan, sellDate, sellPricePerShare, sellFees) {
   };
 }
 
+/* ════════════════════════════════════════════════════════════
+   ETF SELL ENGINE (v2.5) — the YieldMax income ETFs live in
+   appData.schwab.etfs[], a buy-and-hold income bucket that had NO
+   sell path. These helpers add a real realized-G/L path that matches
+   Schwab's 1099-B (ROC-adjusted basis) while ALSO keeping the honest
+   multi-year "did this wheel win" verdict (original-cost basis). The
+   two numbers use DIFFERENT bases on purpose and ROC is never double-
+   counted: it lives inside lifetime divs on the verdict line and
+   reduces basis on the tax line — same dollars, two lanes.
+   See the-forge v2.5 banner + the ETF-sell spec.
+──────────────────────────────────────────────────────────────── */
+
+/* ROC-adjusted (1099-B) basis for an ETF position — SAME formula the
+   harvest engine uses (exitComputeEtf ~line 10871): prefer Schwab's
+   reported adjusted cost, else totalCost − cumulative ROC. */
+function impEtfAdjustedBasis(etf){
+  return (etf._schwabAdjustedCost != null)
+    ? Number(etf._schwabAdjustedCost)
+    : ((Number(etf.totalCost)||0) - (Number(etf._rocCumulative)||0));
+}
+
+/* Lifetime distributions for an ETF, since inception — seedDivs plus
+   every schwab.dividends[] row for the symbol. This equals the app's
+   existing "Divs Received" from dashEtfCoverage(), so the verdict stays
+   consistent with what the held card showed. Computed directly (not via
+   dashEtfCoverage) so it still works after shares→0 on a full sale. */
+function impEtfLifetimeDivs(etf){
+  const seed = Number(etf.seedDivs)||0;
+  let imported = 0;
+  for(const d of ((appData.schwab && appData.schwab.dividends)||[])){
+    if(d.symbol === etf.symbol) imported += (Number(d.amount)||0);
+  }
+  return impRound2(seed + imported);
+}
+
+/* Compute an ETF sell against a (real or sim) etf record. Uses the
+   existing FIFO engine for lot consumption + holding-period only; the
+   realized tax G/L is computed on the ROC-ADJUSTED basis, not the raw
+   FIFO per-lot cost. Returns a plan mirroring impConsumeLotsFIFO's shape
+   (so preview/commit/recon readers work) PLUS the ETF-specific fields. */
+function impEtfSellCompute(etf, sharesToSell, sellDate, sellPricePerShare, sellFees){
+  const fifo = impConsumeLotsFIFO(etf, sharesToSell, sellDate, sellPricePerShare, sellFees);
+  const posShares = impRoundShares(Number(etf.shares)||0);
+  const proceeds  = fifo.totals.proceeds;                 // sharesConsumed*price − fees
+  const origFull  = impRound2(Number(etf.totalCost)||0);
+  const adjFull   = impRound2(impEtfAdjustedBasis(etf));
+  const divsFull  = impEtfLifetimeDivs(etf);
+  const isFull     = fifo.sharesConsumed >= posShares - 0.00005;
+  // Full sale uses whole-position figures; partial pro-rates by fraction sold.
+  // ROC is a position-level figure here, so a partial sale's basis is a BLENDED
+  // approximation vs Schwab's true per-lot ROC allocation — exact for full sales;
+  // verify partials against the 1099-B. (Current data is full-position only.)
+  const frac = (posShares > 0 && !isFull) ? (fifo.sharesConsumed / posShares) : 1;
+  const originalCostAtSale = isFull ? origFull : impRound2(origFull * frac);
+  const rocAdjustedBasis   = isFull ? adjFull  : impRound2(adjFull  * frac);
+  const lifetimeDivsAtClose= isFull ? divsFull : impRound2(divsFull * frac);
+  const realizedGL   = impRound2(proceeds - rocAdjustedBasis);       // TAX basis (→ tax engine)
+  const verdictNet   = impRound2(lifetimeDivsAtClose + proceeds - originalCostAtSale); // did-I-win
+  const recoveredPct = originalCostAtSale > 0
+    ? Math.round(((lifetimeDivsAtClose + proceeds) / originalCostAtSale) * 1000) / 10
+    : null;
+  const allLT = fifo.totals.classification === 'long' ||
+                (fifo.totals.classification === 'none' && true); // all current lots are LT
+  return {
+    ok: !fifo.oversell && fifo.sharesConsumed > 0,
+    oversell: fifo.oversell,
+    sharesRequested: fifo.sharesRequested,
+    sharesConsumed: fifo.sharesConsumed,
+    sharesShortfall: fifo.sharesShortfall,
+    consumed: fifo.consumed,
+    totals: fifo.totals,               // keep the FIFO totals object for shape-compat readers
+    proceeds,
+    isFull,
+    rocAdjustedBasis,
+    originalCostAtSale,
+    lifetimeDivsAtClose,
+    recoveredPct,
+    realizedGL,
+    verdictNet,
+    classification: fifo.totals.classification,
+    allLT
+  };
+}
+
+/* Build the etfs[].sells[] record. Mirrors impBuildSellRecord's shape so
+   every stock-sell reader works, with costBasis = the ROC-adjusted basis
+   (so realizedGL = proceeds − costBasis holds and the tax engine / lot
+   table read the right basis), plus the ETF-specific audit + verdict
+   fields. realizedGL here is the TAX number; the verdict is stored
+   separately (verdictNet) and is NOT realizedGL. */
+function impBuildEtfSellRecord(plan, sellDate, sellPricePerShare, sellFees){
+  return {
+    id: impGenId('etfsell'),
+    date: sellDate,
+    shares: plan.sharesRequested,
+    sharesConsumed: plan.sharesConsumed,
+    sharesShortfall: plan.sharesShortfall,
+    pricePerShare: impRound4(sellPricePerShare),
+    proceeds: plan.proceeds,
+    fees: impRound2(sellFees || 0),
+    costBasis: plan.rocAdjustedBasis,          // ROC-adjusted (1099-B) basis
+    realizedGL: plan.realizedGL,               // tax: proceeds − ROC-adj basis
+    holdDays: plan.totals.holdDays,
+    isLongTerm: plan.classification,           // 'long' here (all lots 2024–25)
+    washSaleFlag: false,
+    washSaleDisallowed: 0,
+    // ── ETF-specific ──
+    rocAdjustedBasis: plan.rocAdjustedBasis,
+    originalCostAtSale: plan.originalCostAtSale,
+    lifetimeDivsAtClose: plan.lifetimeDivsAtClose,
+    recoveredPct: plan.recoveredPct,
+    verdictNet: plan.verdictNet,               // lifetime divs + proceeds − original cost
+    isFull: plan.isFull,
+    lotsConsumed: plan.consumed.map(c => ({
+      lotId: c.lotId, lotDate: c.lotDate, shares: c.shares,
+      costPerShare: c.costPerShare, costBasis: c.costBasis,
+      holdDays: c.holdDays, isLongTerm: c.isLongTerm
+    }))
+  };
+}
+
+/* Commit an ETF sell against the REAL etf record: FIFO-consume lots,
+   write the sells[] record, reduce the position. Full sale → shares/
+   totalCost/ROC fields zeroed, lots emptied, closed flagged. Partial →
+   pro-rate (blended ROC caveat above). Returns the written record. */
+function impCommitEtfSell(etf, r){
+  if(!Array.isArray(etf.sells)) etf.sells = [];
+  const plan = impEtfSellCompute(etf, r.qty, r.date, r.price, r.fees);
+  impApplyFIFOConsumption(etf, plan);          // zero out consumed lot shares (FIFO)
+  const rec = impBuildEtfSellRecord(plan, r.date, r.price, r.fees);
+  etf.sells.push(rec);
+  if(plan.isFull){
+    etf.shares = 0;
+    etf.totalCost = 0;
+    etf._schwabAdjustedCost = 0;
+    etf._rocCumulative = 0;
+    etf.closed = true;
+    etf.closedDate = r.date;
+    for(const l of (etf.lots||[])) l.shares = 0;   // lots emptied/zeroed
+  } else {
+    const remain = impRoundShares((Number(etf.shares)||0) - plan.sharesConsumed);
+    const frac   = (Number(etf.shares)||0) > 0 ? remain / (Number(etf.shares)||0) : 0;
+    etf.shares = remain;
+    etf.totalCost = impRound2((Number(etf.totalCost)||0) * frac);
+    if(etf._schwabAdjustedCost != null) etf._schwabAdjustedCost = impRound2(Number(etf._schwabAdjustedCost) * frac);
+    if(etf._rocCumulative != null)      etf._rocCumulative      = impRound2(Number(etf._rocCumulative) * frac);
+  }
+  return rec;
+}
+
 /* ── Parsers ──────────────────────────────────────────────── */
 function impParseCSVLine(line) {
   const cols=[]; let inQ=false, cur='';
@@ -18519,6 +18944,7 @@ function impCategorizeSchwab(parsed) {
   const cats = {
     buys:     { new:[], dup:[], label:'Stock Buys' },
     sells:    { new:[], dup:[], label:'Stock Sells', oversellCount:0 },
+    etfSells: { new:[], dup:[], label:'ETF Sells', oversellCount:0 },  // v2.5 · YieldMax ETF sells (ROC-adjusted)
     optsOpen: { new:[], dup:[], label:'Option Trades — Opened' },
     optsClose:{ new:[], dup:[], label:'Option Trades — Closed' },
     etfDivs:  { new:[], dup:[], label:'ETF Dividends' },
@@ -18609,8 +19035,25 @@ function impCategorizeSchwab(parsed) {
     });
   }
 
+  // v2.5 · dynamic ETF-symbol set (preferred over the hardcoded IMP_ETF_SYMS so it
+  // isn't limited to 4) — a Sell whose symbol is a held/known ETF routes to the ETF
+  // sell path (ROC-adjusted basis), NOT Stock Sells. This removes the phantom oversell
+  // that happened when a YieldMax sell fell through to stocks[] and found no lots.
+  const etfBySym = {};
+  for (const e of (s.etfs||[])) etfBySym[e.symbol] = e;
+
   // Now categorize sells against simulated state
   for (const r of pendingSells) {
+    // ── ETF sell routing ──
+    if (etfBySym[r.symbol]) {
+      const etf = etfBySym[r.symbol];
+      const dupE = (etf.sells||[]).find(se => se.date===r.date &&
+        Math.abs((se.shares||0)-r.qty)<0.001 && Math.abs((se.pricePerShare||0)-r.price)<0.01);
+      const planE = impEtfSellCompute(etf, r.qty, r.date, r.price, r.fees);
+      if (planE.oversell && !dupE) cats.etfSells.oversellCount++;
+      (dupE ? cats.etfSells.dup : cats.etfSells.new).push({ ...r, _plan: planE, _etf: true });
+      continue;
+    }
     const sim = simStocks[r.symbol] || (s.stocks||[]).find(x => x.symbol === r.symbol);
     const dupSource = (s.stocks||[]).find(x => x.symbol === r.symbol);
     const dup = dupSource && (dupSource.sells||[]).find(se=>se.date===r.date && Math.abs(se.shares-r.qty)<0.001 && Math.abs(se.pricePerShare-r.price)<0.01);
@@ -18761,6 +19204,7 @@ function impRenderPreview(broker, cat) {
   if (broker === 'schwab') {
     wrap.appendChild(impRenderSection(c.buys,'buy'));
     wrap.appendChild(impRenderSection(c.sells,'sell'));
+    wrap.appendChild(impRenderSection(c.etfSells,'etfSell'));  // v2.5
     const rollCard = impRenderRollCandidates(c);
     if (rollCard) wrap.appendChild(rollCard);
     wrap.appendChild(impRenderSection(c.optsOpen,'optOpen'));
@@ -18787,7 +19231,7 @@ function impRenderSection(sec, rowKind) {
   const countClass = sec.oversellCount ? 'a' : '';
   let totalLbl = '';
   if (rowKind==='buy' || rowKind==='fidBuy') totalLbl = `cost: $${impFmt(totalAmt)}`;
-  else if (rowKind==='sell') totalLbl = `proceeds: $${impFmt(totalAmt)}`;
+  else if (rowKind==='sell' || rowKind==='etfSell') totalLbl = `proceeds: $${impFmt(totalAmt)}`;
   else if (rowKind==='div' || rowKind==='stkDiv' || rowKind==='fidDiv') totalLbl = `income: $${impFmt(totalAmt)}`;
   else if (rowKind==='int') totalLbl = `interest: $${impFmt(totalAmt)}`;
   else if (rowKind==='transfer') totalLbl = `net transfer: $${impFmt(totalAmt)}`;
@@ -18848,6 +19292,19 @@ function impRenderRow(r, kind, isDup) {
     }
     amt = `$${impFmt(r.amount)}`;
     amtCls = r.amount>=0 ? 'pos' : 'neg';
+  } else if (kind === 'etfSell') {
+    // v2.5 · ETF sell preview — show ROC-adjusted basis + realized TAX loss + lifetime verdict.
+    const p = r._plan;
+    meat = `<span class="sym">${safeSym}</span> · ${r.qty} sh @ $${impFmt(r.price)}`;
+    if (p.oversell) {
+      meat += `<span class="sub warn">⚠ OVERSELL — requested ${p.sharesRequested}, available ${p.sharesConsumed}, shortfall ${p.sharesShortfall}</span>`;
+    } else {
+      const tl = p.realizedGL;
+      const vn = p.verdictNet;
+      meat += `<span class="sub">${p.isFull?'full close':'partial'} · ROC-adj basis $${impFmt(p.rocAdjustedBasis)} · tax ${tl<0?'loss ':'G/L +'}${tl<0?'−$'+impFmt(Math.abs(tl)):'$'+impFmt(tl)} (LT) · lifetime ${vn>=0?'+':'−'}$${impFmt(Math.abs(vn))} · recovered ${p.recoveredPct!=null?p.recoveredPct+'%':'—'}</span>`;
+    }
+    amt = `$${impFmt(r.amount)}`;
+    amtCls = 'pos';
   } else if (kind === 'optOpen') {
     meat = `<span class="sym">${safeSym}</span> <span class="sub">${safeDesc}</span>`;
     amt = `+$${impFmt(r.amount)}`; amtCls = 'pos';
@@ -19398,6 +19855,7 @@ function _impReconPopulateQueue(parsed){
 function impCommitSchwab(c) {
   const s = appData.schwab;
   if (!s.stocks) s.stocks = [];
+  if (!s.etfs) s.etfs = [];
   if (!s.optionTrades) s.optionTrades = [];
   if (!s.dividends) s.dividends = [];
   if (!s.stockDividends) s.stockDividends = [];
@@ -19433,6 +19891,19 @@ function impCommitSchwab(c) {
       if (plan.oversell) oversellCount++;
     }
     bumpDate(r.date); imported++;
+  }
+
+  // v2.5 · ETF sells → etfs[].sells[] (ROC-adjusted realized G/L). FIFO-consume ETF
+  // lots, write the sell record, reduce/close the position. Recompute against REAL
+  // state (the preview plan was read-only). Proceeds tie out via the reconciliation
+  // walk's new etfs[].sells step (runReconciliation / _reconWalkExtraRows).
+  if (c.etfSells && c.etfSells.new.length) {
+    for (const r of c.etfSells.new) {
+      const etf = s.etfs.find(e => e.symbol === r.symbol);
+      if (!etf) continue;   // symbol vanished since categorize — skip rather than orphan
+      impCommitEtfSell(etf, r);
+      bumpDate(r.date); imported++;
+    }
   }
 
   for (const r of c.optsOpen.new) {
@@ -23951,6 +24422,16 @@ function _reconWalkExtraRows(cats, inWindow){
     if(proc !== 0) flows.push({date:r.date, kind:'pendingImport-stockSell', symbol:r.symbol, amount:proc});
   }
 
+  // ETF Sells (v2.5) → positive cash (net of fees, via _plan.proceeds), mirrors the
+  // committed etfs[].sells walk so the pre-commit POST-IMPORT drift reflects the sale.
+  for(const r of (cats.etfSells && cats.etfSells.new) || []){
+    const d = _reconParseSchwab(r.date);
+    if(!inWindow(d)) continue;
+    const proc = (r._plan && Number(r._plan.proceeds))
+              || ((Number(r.qty)||0) * (Number(r.price)||0) - (Number(r.fees)||0));
+    if(proc !== 0) flows.push({date:r.date, kind:'pendingImport-etfSell', symbol:r.symbol, amount:proc});
+  }
+
   // Options opened (STO premium IN)
   for(const r of (cats.optsOpen && cats.optsOpen.new) || []){
     const d = _reconParseSchwab(r.date);
@@ -24093,6 +24574,24 @@ function runReconciliation(currentCash, snapshotDate, opts){
         if(proc !== 0){
           computed += proc; totalIn += proc;
           flows.push({date:sell.date, kind:'stockSell', symbol:s.symbol, amount:proc});
+        }
+      }
+    }
+  }
+
+  // 2b) ETF sells (v2.5) — YieldMax income ETFs live in etfs[], not stocks[]. Their
+  //     original buys are pre-seed (2024–25, absorbed into the seed), so only the SALE
+  //     is a new in-window cash event: proceeds IN (net of fees), exactly like a stock
+  //     sell. Without this the computed balance would be short by the sale proceeds and
+  //     a clean import would falsely show drift.
+  for(const e of (sw.etfs||[])){
+    for(const sell of (e.sells||[])){
+      const sD = _reconParseSchwab(sell.date);
+      if(inWindow(sD)){
+        const proc = Number(sell.proceeds)||0;
+        if(proc !== 0){
+          computed += proc; totalIn += proc;
+          flows.push({date:sell.date, kind:'etfSell', symbol:e.symbol, amount:proc});
         }
       }
     }
